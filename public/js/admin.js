@@ -3,7 +3,7 @@ import {
   $, CATEGORY, PRIORITY, STATUS, api, appendMessages, attachControls, busy, categoryChip, ctrlEnterToSend, displayName, fullTime, guard,
   deleteMessage, followBottom, h, icon, imageTimerNotice, imagesGone, initShell, lastUpdate, liveTicket, mergeMessages,
   replaceMessages, syncMessages, priorityBadge, rememberSentImage, renderThread, renderTyping, setupDrawer, setupHeader,
-  notify, poller, shortId, stagger, statusBadge, timeAgo, toast, typingBubble, typingNotifier, watchConnection,
+  notify, pager, poller, shortId, stagger, statusBadge, timeAgo, toast, typingBubble, typingNotifier, watchConnection,
 } from "./app.js";
 
 const drawer = $("#drawer");
@@ -51,11 +51,14 @@ function queueRow(t) {
   return tr;
 }
 
+const queuePages = pager($(".queue-card"), "Queue pages", 20, () => renderQueue());
+
 function renderQueue(animate = true) {
   renderStats();
   const rows = all.filter(matches);
+  const pageRows = queuePages.slice(rows);
   tbody.classList.toggle("stagger", animate);
-  tbody.replaceChildren(...(rows.length ? rows.map(queueRow)
+  tbody.replaceChildren(...(rows.length ? pageRows.map(queueRow)
     : [h("tr", { class: "empty-row" }, h("td", { colspan: "6" },
         h("div", { class: "empty" }, icon("inbox"), h("strong", {}, all.length ? "No tickets match these filters" : "The queue is empty"))))]));
   stagger(tbody);
@@ -538,7 +541,7 @@ setupDrawer(drawer);
 followBottom(scroller());
 drawer.addEventListener("close", () => { stopChat(); opening = null; });
 $("#activity-more").addEventListener("click", () => loadActivity(true));
-Object.values(filters).forEach(el => el.addEventListener("input", () => renderQueue(false)));
+Object.values(filters).forEach(el => el.addEventListener("input", () => { queuePages.reset(); renderQueue(false); }));
 window.addEventListener("hashchange", route);
 let wasOffline = !navigator.onLine;
 watchConnection(online => {

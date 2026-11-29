@@ -1,6 +1,6 @@
 // User page: submit a ticket, list own tickets, view a conversation, reply, reopen.
 import {
-  $, api, appendMessages, attachControls, busy, categoryChip, counter, displayName, ctrlEnterToSend, emptyState, fullTime, guard, h,
+  $, api, appendMessages, attachControls, busy, categoryChip, counter, displayName, ctrlEnterToSend, emptyState, fullTime, pager, guard, h,
   deleteMessage, followBottom, icon, imageTimerNotice, imagesGone, initShell, lastUpdate, liveTicket, mergeMessages,
   replaceMessages, syncMessages, rememberSentImage, renderThread, renderTyping, setupDrawer, setupHeader, shortId, stagger,
   poller, statusBadge, timeAgo, toast, typingBubble, typingNotifier, watchConnection,
@@ -25,14 +25,17 @@ function ticketRow(t) {
         t.already_tracked ? h("span", {}, "· Known issue, being tracked") : null)));
 }
 
+const listPages = pager(list, "Ticket pages", 10, () => renderList());
+
 function renderList(animate = true) {
   list.setAttribute("aria-busy", "false");
   list.classList.toggle("stagger", animate);
+  const pageItems = listPages.slice(tickets);
   if (!tickets.length) {
     list.replaceChildren(emptyState("inbox", "No tickets yet", "When you submit a ticket it shows up here."));
     return;
   }
-  list.replaceChildren(...tickets.map(ticketRow));
+  list.replaceChildren(...pageItems.map(ticketRow));
   stagger(list);
 }
 

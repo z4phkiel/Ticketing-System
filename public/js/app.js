@@ -365,6 +365,38 @@ export function setupDrawer(dialog) {
   });
 }
 
+/**
+ * Previous / "Page 2 of 5" / Next under a list, hidden when everything fits on one page.
+ * slice(items) returns the current page (kept in range as items change); onChange re-renders the list.
+ */
+export function pager(list, label, size, onChange) {
+  const prev = h("button", { class: "btn btn-secondary", type: "button" }, "Previous");
+  const next = h("button", { class: "btn btn-secondary", type: "button" }, "Next");
+  const status = h("span", { class: "pager-status", "aria-live": "polite" });
+  const nav = h("nav", { class: "pager", "aria-label": label, hidden: true }, prev, status, next);
+  list.after(nav);
+  let page = 1;
+  const go = step => {
+    page += step;
+    onChange();
+    if (list.getBoundingClientRect().top < 0) list.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  prev.addEventListener("click", () => go(-1));
+  next.addEventListener("click", () => go(1));
+  return {
+    reset() { page = 1; },
+    slice(items) {
+      const pages = Math.max(1, Math.ceil(items.length / size));
+      page = Math.min(page, pages);
+      nav.hidden = pages <= 1;
+      status.textContent = `Page ${page} of ${pages}`;
+      prev.disabled = page === 1;
+      next.disabled = page === pages;
+      return items.slice((page - 1) * size, page * size);
+    },
+  };
+}
+
 export function emptyState(iconName, title, text) {
   return h("li", { class: "empty" }, icon(iconName), h("strong", {}, title), text ? h("span", {}, text) : null);
 }
