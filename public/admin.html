@@ -43,6 +43,7 @@
         <a href="#queue" id="nav-queue" aria-current="page">Queue</a>
         <a href="#users" id="nav-users">Users</a>
         <a href="#activity" id="nav-activity">Activity</a>
+        <a href="#archive" id="nav-archive">Archive</a>
       </nav>
     </div>
 
@@ -98,7 +99,12 @@
       <div class="card">
         <ol class="activity" id="activity-list" aria-busy="true"></ol>
       </div>
-      <div class="load-more"><button class="btn btn-secondary" id="activity-more" type="button" hidden>Load older activity</button></div>
+    </section>
+
+    <section id="archive-view" aria-label="Archived tickets" hidden>
+      <div class="card">
+        <ul class="activity" id="archive-list" aria-busy="true"></ul>
+      </div>
     </section>
 
     <section id="users-view" aria-label="Users" hidden>

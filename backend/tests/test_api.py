@@ -603,3 +603,54 @@ def test_push_tokens_move_between_accounts_and_dead_ones_are_dropped(env):
         import time as _t
         _t.sleep(0.05)
     assert env["repo"].get_user("u1")["push_tokens"] == []
+
+
+# archive (soft delete)
+
+def test_archive_hides_ticket_and_restore_brings_it_back(env):
+    env["fake"].reply = ai_reply(can_auto_resolve=False)
+    tid = submit(env).json["ticket"]["id"]
+    assert env["call"]("post", f"/api/admin/tickets/{tid}/archive", "u1").status_code == 403  # staff only
+    t = env["call"]("post", f"/api/admin/tickets/{tid}/archive", "a1").json["ticket"]
+    assert t["archived_at"] and t["delete_after"] > t["archived_at"] and t["archived_by_name"] == "a1"
+    assert tid not in [x["id"] for x in env["call"]("get", "/api/admin/tickets", "a1").json["tickets"]]
+    assert tid not in [x["id"] for x in env["call"]("get", "/api/tickets", "u1").json["tickets"]]
+    assert env["call"]("get", f"/api/tickets/{tid}", "u1").status_code == 404           # gone for the user
+    assert env["call"]("get", f"/api/tickets/{tid}", "a1").status_code == 200           # staff can still read it
+    assert [x["id"] for x in env["call"]("get", "/api/admin/archive", "a1").json["tickets"]] == [tid]
+    # read-only while archived
+    assert env["call"]("post", f"/api/tickets/{tid}/reply", "a1", {"body": "hi"}).status_code == 409
+    assert env["call"]("patch", f"/api/admin/tickets/{tid}", "a1", {"priority": 5}).status_code == 409
+    assert env["call"]("post", f"/api/admin/tickets/{tid}/archive", "a1").status_code == 409
+    # live updates tell both pages to drop it
+    since = "2000-01-01T00:00:00+00:00"
+    mine = env["call"]("get", f"/api/tickets?since={since}", "u1").json["tickets"]
+    assert any(x["id"] == tid and x["archived"] for x in mine)
+    env["call"]("post", f"/api/admin/tickets/{tid}/restore", "a1")
+    assert tid in [x["id"] for x in env["call"]("get", "/api/tickets", "u1").json["tickets"]]
+    assert env["call"]("get", "/api/admin/archive", "a1").json["tickets"] == []
+    actions = [e["action"] for e in env["call"]("get", "/api/admin/activity", "a1").json["entries"]]
+    assert actions[:2] == ["ticket_restored", "ticket_archived"]
+
+
+def test_archived_ticket_deleted_after_30_days(env):
+    tid, msgs = _ticket_with_chat(env)  # has messages and an image
+    env["call"]("post", f"/api/admin/tickets/{tid}/archive", "a1")
+    repo = env["repo"]
+    assert service.delete_archived_tickets(repo) == 0  # not due yet
+    repo.update_ticket(tid, {"delete_after": "2000-01-01T00:00:00+00:00"})  # pretend 30 days passed
+    assert service.delete_archived_tickets(repo) == 1
+    assert repo.get_ticket(tid) is None and repo.list_messages(tid) == [] and not repo.attachments
+    log = env["call"]("get", "/api/admin/activity", "a1").json["entries"]
+    assert log[0]["action"] == "ticket_deleted" and log[0]["by_name"] == "System"
+
+
+def test_archived_duplicate_stops_counting(env):
+    env["fake"].reply = ai_reply(can_auto_resolve=False)
+    a = submit(env, subject="Printer jam A", body="Printer on floor 2 jams on every page").json["ticket"]["id"]
+    b = submit(env, "u2", "Mouse broken B", "My mouse stopped clicking this morning").json["ticket"]["id"]
+    env["call"]("patch", f"/api/admin/tickets/{b}", "a1", {"duplicate_of": a})
+    env["call"]("post", f"/api/admin/tickets/{b}/archive", "a1")
+    assert env["repo"].get_ticket(a)["duplicate_count"] == 0
+    env["call"]("post", f"/api/admin/tickets/{b}/restore", "a1")
+    assert env["repo"].get_ticket(a)["duplicate_count"] == 1

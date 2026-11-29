@@ -118,6 +118,16 @@ class MemoryRepo:
     def tickets_due_for_purge(self, now):
         return copy.deepcopy([t for t in self.tickets.values() if t.get("purge_after") and t["purge_after"] <= now])
 
+    def archived_tickets(self):
+        return copy.deepcopy([t for t in self.tickets.values() if t.get("archived_at")])
+
+    def tickets_due_for_delete(self, now):
+        return copy.deepcopy([t for t in self.tickets.values() if t.get("delete_after") and t["delete_after"] <= now])
+
+    def delete_ticket(self, tid):
+        self.tickets.pop(tid, None)
+        self.messages.pop(tid, None)
+
 
 class FirestoreRepo:
     def __init__(self, settings):
@@ -272,6 +282,23 @@ class FirestoreRepo:
         from google.cloud.firestore_v1.base_query import FieldFilter
         q = self.db.collection("tickets").where(filter=FieldFilter("purge_after", "<=", now))
         return [self._doc(s) for s in q.stream()]
+
+    def archived_tickets(self):
+        from google.cloud.firestore_v1.base_query import FieldFilter
+        q = self.db.collection("tickets").where(filter=FieldFilter("archived_at", ">", ""))  # null is left out
+        return [self._doc(s) for s in q.stream()]
+
+    def tickets_due_for_delete(self, now):
+        from google.cloud.firestore_v1.base_query import FieldFilter
+        q = self.db.collection("tickets").where(filter=FieldFilter("delete_after", "<=", now))
+        return [self._doc(s) for s in q.stream()]
+
+    def delete_ticket(self, tid):
+        """Deletes the ticket and its messages (Firestore keeps sub-collections unless deleted one by one)."""
+        ref = self.db.collection("tickets").document(tid)
+        for m in ref.collection("messages").stream():
+            m.reference.delete()
+        ref.delete()
 
 
 def make_repo(settings):

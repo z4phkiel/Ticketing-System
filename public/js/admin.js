@@ -3,7 +3,7 @@ import {
   $, CATEGORY, PRIORITY, STATUS, api, appendMessages, attachControls, busy, categoryChip, ctrlEnterToSend, displayName, fullTime, guard,
   deleteMessage, followBottom, h, icon, imageTimerNotice, imagesGone, initShell, lastUpdate, liveTicket, mergeMessages,
   replaceMessages, syncMessages, priorityBadge, rememberSentImage, renderThread, renderTyping, setupDrawer, setupHeader,
-  notify, pager, poller, shortId, stagger, statusBadge, timeAgo, toast, typingBubble, typingNotifier, watchConnection,
+  choose, notify, pager, poller, shortId, stagger, statusBadge, timeAgo, toast, typingBubble, typingNotifier, watchConnection,
 } from "./app.js";
 
 const drawer = $("#drawer");
@@ -100,6 +100,7 @@ function applyQueueChanges(changed) {
   let dirty = false;
   for (const t of changed) {
     const i = all.findIndex(x => x.id === t.id);
+    if (t.archived_at) { if (i > -1) { all.splice(i, 1); dirty = true; } continue; } // archived elsewhere
     if (i === -1) { all.push(t); dirty = true; }
     else if (all[i].updated_at !== t.updated_at) { all[i] = t; dirty = true; }
   }
@@ -108,7 +109,7 @@ function applyQueueChanges(changed) {
   renderQueue(false);
   // Announce each new ticket once, after the AI has sorted it (so priority and category are known)
   for (const t of changed) {
-    if (announced.has(t.id) || t.status === "pending_ai") continue;
+    if (announced.has(t.id) || t.status === "pending_ai" || t.archived_at) continue;
     announced.add(t.id);
     tbody.querySelector(`tr[data-id="${CSS.escape(t.id)}"]`)?.classList.add("flash");
     if (t.user_id !== me.uid) announceTicket(t);
@@ -122,13 +123,14 @@ function announceTicket(t) {
     body: t.subject,
     meta: `P${t.priority} ${PRIORITY[t.priority] || ""} · ${CATEGORY[t.category] || t.category} · ${how}`,
     iconName: "inbox",
-    onClick: () => { if (location.hash === "#users" || location.hash === "#activity") location.hash = "#queue"; openTicket(t.id); },
+    onClick: () => { if (["#users", "#activity", "#archive"].includes(location.hash)) location.hash = "#queue"; openTicket(t.id); },
   });
 }
 
 function upsert(ticket) {
   const i = all.findIndex(t => t.id === ticket.id);
-  if (i === -1) all.push(ticket); else all[i] = ticket;
+  if (ticket.archived_at) { if (i > -1) all.splice(i, 1); } // archived tickets live in the Archive tab
+  else if (i === -1) all.push(ticket); else all[i] = ticket;
   all.sort((a, b) => b.priority - a.priority || a.created_at.localeCompare(b.created_at));
   renderQueue(false);
 }
@@ -140,7 +142,7 @@ let opening = null;
 const scroller = () => $("#drawer-body");
 const ctxFor = t => ({
   myUid: me.uid, ownerName: ownerName(t), isStaff: true, imagesGone: imagesGone(t),
-  onDelete: m => chat && deleteMessage(chat.id, m, chat.messages, $("#thread"), ctxFor(current || t)),
+  onDelete: t.archived_at ? null : m => chat && deleteMessage(chat.id, m, chat.messages, $("#thread"), ctxFor(current || t)),
 });
 
 function stopChat() {
@@ -152,11 +154,11 @@ async function openTicket(id) {
   stopChat();
   opening = id;
   current = null;
-  const cached = all.find(t => t.id === id);
+  const cached = all.find(t => t.id === id) || archive.items.find(t => t.id === id);
   if (cached) showTicket(cached);
   try {
     const data = await api(`/api/tickets/${encodeURIComponent(id)}`);
-    if (opening !== id || !drawer.open) return;
+    if (opening !== id || (cached && !drawer.open)) return; // closed while loading
     upsert(data.ticket);
     showTicket(data.ticket);
     startChat(data.ticket, data.messages);
@@ -186,6 +188,7 @@ function startChat(t, messages) {
 function applyLive(t) {
   const prev = current;
   if (prev && prev.status === t.status && prev.updated_at === t.updated_at) return;
+  if (!!prev?.archived_at !== !!t.archived_at) { upsert(t); return showTicket(t); } // archived or restored by another admin
   current = t;
   renderHeader(t, prev);
   upsert(t);
@@ -236,7 +239,7 @@ function fieldsForm(t) {
     field("Queue", "u-queue", select("u-queue", QUEUES, t.queue)),
     field("Assignee", "u-assignee", select("u-assignee", admins, t.assigned_to || ""), true),
     field("Duplicate of (ticket ID)", "u-dup", h("input", { class: "input", id: "u-dup", value: t.duplicate_of || "", placeholder: "Leave empty if not a duplicate", autocomplete: "off" }), true),
-    h("div", { class: "full", style: "display:flex;justify-content:flex-end" }, save));
+    h("div", { class: "full", style: "display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap" }, archiveBtn(t), save));
   form.addEventListener("submit", e => {
     e.preventDefault();
     const next = {
@@ -279,12 +282,13 @@ function showTicket(t) {
     }
     parts.push(row);
   }
-  parts.push(imageTimerNotice(t));
-  if (t.duplicate_count) {
+  if (t.archived_at) parts.length = 0; // read-only: only the archive notice, analysis and conversation
+  parts.push(t.archived_at ? archivedNotice(t) : imageTimerNotice(t));
+  if (t.duplicate_count && !t.archived_at) {
     parts.push(h("div", { class: "notice warn" }, icon("layers"),
       h("span", {}, `${t.duplicate_count} other report${t.duplicate_count > 1 ? "s" : ""} linked to this ticket. This may be a wider incident.`)));
   }
-  parts.push(analysisCard(t), fieldsForm(t),
+  parts.push(analysisCard(t), t.archived_at ? null : fieldsForm(t),
     h("section", { "aria-label": "Conversation" }, h("h3", { style: "margin-bottom:12px" }, "Conversation"),
       h("div", { class: "thread", id: "thread" }, h("div", { class: "skeleton line" })), typingBubble()),
     h("details", { class: "small muted" }, h("summary", {}, "Original description"), h("p", { style: "white-space:pre-wrap;margin-top:8px" }, t.body)));
@@ -295,12 +299,15 @@ function showTicket(t) {
     renderTyping($("#typing"), chat.typing || [], null);
   }
 
-  if (!(prev && prev.id === t.id && drawer.open)) renderComposer(t);
+  if (!(prev && prev.id === t.id && drawer.open) || !!prev?.archived_at !== !!t.archived_at) renderComposer(t);
   if (!drawer.open) drawer.showModal();
   body.scrollTop = keepScroll;
 }
 
 function renderComposer(t) {
+  if (t.archived_at) {
+    return $("#drawer-foot").replaceChildren(h("p", { class: "muted small" }, "This ticket is archived and read-only. Restore it to reply or make changes."));
+  }
   const input = h("textarea", { class: "input", maxlength: "5000", "aria-label": "Message to user", placeholder: "Message the user… (Ctrl+Enter to send)" });
   const send = h("button", { class: "btn", type: "submit", "data-needs-online": true }, icon("send"), "Send");
   const actions = [send];
@@ -370,7 +377,7 @@ async function loadUsers() {
 function renderUsers() {
   const body = $("#users-body");
   body.classList.add("stagger");
-  body.replaceChildren(...users.map(u => {
+  body.replaceChildren(...usersPages.slice(users).map(u => {
     const self = u.uid === me.uid;
     const role = h("select", { class: "input", "aria-label": `Role for ${displayName(u)}`, disabled: self, "data-needs-online": !self },
       h("option", { value: "user", selected: u.role === "user" }, "User"),
@@ -397,7 +404,13 @@ function renderUsers() {
 
 // ---------- Activity log ----------
 
-const activity = { entries: [], live: null, loaded: false };
+const activity = { entries: [], live: null, loaded: false, more: false };
+const ACTIVITY_PAGE = 20;
+// Next on the last loaded page first fetches the next 50 older entries from the server
+const activityPages = pager($("#activity-list").parentElement, "Activity pages", ACTIVITY_PAGE, async () => {
+  if (activity.more && activity.entries.length <= (activityPages.page - 1) * ACTIVITY_PAGE) await loadActivity(true);
+  renderActivity();
+});
 const FIELD = { status: "Status", priority: "Priority", category: "Category", queue: "Queue", assigned_to: "Assignee", duplicate_of: "Duplicate of" };
 const ROLE = { admin: "Support staff", user: "User" };
 
@@ -441,6 +454,9 @@ function describe(e) {
       return { text: `changed ${e.user_name || userName(e.user_id)}'s role`, details: [`${ROLE[e.before] || e.before} → ${ROLE[e.after] || e.after}`] };
     case "profile_update": return { text: "changed their username", details: [`${e.before?.name} → ${e.after?.name}`] };
     case "ticket_recovered": return { text: "moved a ticket to the queue", details: ["AI triage was interrupted by a server restart"] };
+    case "ticket_archived": return { text: "archived a ticket", details: [`Deleted permanently on ${fullTime(e.delete_after)} unless restored`] };
+    case "ticket_restored": return { text: "restored a ticket from the archive", details: [] };
+    case "ticket_deleted": return { text: "permanently deleted an archived ticket", details: [`${ARCHIVE_DAYS} days after it was archived`] };
     case "images_deleted": return { text: "deleted the images of a closed ticket", details: ["3 days after the ticket was closed"] };
     default: return { text: e.action.replace(/_/g, " "), details: [] };
   }
@@ -464,28 +480,27 @@ function activityItem(e) {
     h("time", { datetime: e.at, title: fullTime(e.at) }, timeAgo(e.at)));
 }
 
-function renderActivity() {
+function renderActivity(fresh = []) {
   const list = $("#activity-list");
   list.setAttribute("aria-busy", "false");
-  list.replaceChildren(...(activity.entries.length ? activity.entries.map(activityItem)
+  const shown = activityPages.slice(activity.entries, activity.more);
+  const isNew = new Set(fresh.map(e => e.id));
+  list.replaceChildren(...(activity.entries.length
+    ? shown.map(e => isNew.has(e.id) ? Object.assign(activityItem(e), { className: "activity-item flash" }) : activityItem(e))
     : [h("li", { class: "empty" }, icon("inbox"), h("strong", {}, "No activity yet"))]));
 }
 
 async function loadActivity(older = false) {
-  const more = $("#activity-more");
   const before = older ? activity.entries.at(-1)?.at : null;
-  if (older) busy(more, true, "Loading…");
   try {
     const data = await api(`/api/admin/activity?limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}`);
     activity.entries = older ? [...activity.entries, ...data.entries] : data.entries;
+    activity.more = data.more;
     activity.loaded = true;
-    renderActivity();
-    more.hidden = !data.more;
+    if (!older) renderActivity(); // the pager renders after loading older entries
   } catch (err) {
     if (!older) $("#activity-list").replaceChildren(h("li", { class: "empty" }, icon("inbox"), h("strong", {}, "Couldn't load activity"), h("span", {}, err.message)));
     else toast(err.message, "error");
-  } finally {
-    if (older) busy(more, false);
   }
 }
 
@@ -500,10 +515,102 @@ function startActivityLive() {
     const known = new Set(activity.entries.map(e => e.id));
     const fresh = data.entries.filter(e => !known.has(e.id));
     activity.entries = [...fresh, ...activity.entries];
-    const list = $("#activity-list");
-    if (!list.querySelector(".activity-item")) list.replaceChildren();
-    list.prepend(...fresh.map(e => Object.assign(activityItem(e), { className: "activity-item flash" })));
+    renderActivity(fresh); // new entries go on page 1, highlighted
   }, { visible: 10000, hidden: 60000 });
+}
+
+// ---------- Users list pages ----------
+
+const usersPages = pager($("#users-body").closest(".card"), "User pages", 20, () => renderUsers());
+
+// ---------- Archive (soft delete) ----------
+
+const ARCHIVE_DAYS = 30;
+const archive = { items: [] };
+const archivePages = pager($("#archive-list").parentElement, "Archive pages", 20, () => renderArchive());
+const daysLeft = t => Math.max(0, Math.ceil((new Date(t.delete_after) - Date.now()) / 864e5));
+
+function archiveBtn(t) {
+  const btn = h("button", { class: "btn btn-danger", type: "button", "data-needs-online": true }, icon("trash"), "Archive ticket");
+  btn.addEventListener("click", async () => {
+    const choice = await choose({
+      title: "Archive this ticket?",
+      text: `It leaves the queue and the user's list right away. Everything in it (messages and images) is deleted permanently after ${ARCHIVE_DAYS} days. You can restore it from the Archive until then.`,
+      buttons: [{ label: "Archive ticket", value: "archive", cls: "btn-danger", icon: "trash" }, { label: "Cancel", value: "", cls: "btn-ghost" }],
+    });
+    if (choice !== "archive") return;
+    busy(btn, true);
+    try {
+      const { ticket } = await api(`/api/admin/tickets/${encodeURIComponent(t.id)}/archive`, { method: "POST" });
+      upsert(ticket);
+      archive.items.unshift(ticket);
+      drawer.close();
+      toast(`Ticket archived. It will be deleted permanently on ${fullTime(ticket.delete_after)}.`, "success", 7000);
+    } catch (err) {
+      busy(btn, false);
+      toast(err.message, "error");
+    }
+  });
+  return btn;
+}
+
+function restoreBtn(t, after) {
+  const btn = h("button", { class: "btn btn-secondary", type: "button", "data-needs-online": true }, icon("refresh"), "Restore");
+  btn.addEventListener("click", async () => {
+    busy(btn, true);
+    try {
+      const { ticket } = await api(`/api/admin/tickets/${encodeURIComponent(t.id)}/restore`, { method: "POST" });
+      archive.items = archive.items.filter(x => x.id !== t.id);
+      upsert(ticket);
+      renderArchive();
+      after?.(ticket);
+      toast("Ticket restored to the queue.", "success");
+    } catch (err) {
+      busy(btn, false);
+      toast(err.message, "error");
+    }
+  });
+  return btn;
+}
+
+function archivedNotice(t) {
+  return h("div", { class: "notice warn" }, icon("trash"),
+    h("div", { style: "flex:1" },
+      h("strong", {}, `Archived by ${t.archived_by_name || "IT staff"} ${timeAgo(t.archived_at)}.`),
+      h("p", { class: "small" }, `Everything in this ticket is deleted permanently on ${fullTime(t.delete_after)} (in ${daysLeft(t)} days).`)),
+    restoreBtn(t, ticket => showTicket(ticket)));
+}
+
+function archiveItem(t) {
+  const days = daysLeft(t);
+  const open = h("button", { class: "link-btn activity-ticket", type: "button" }, `${shortId(t.id)} · ${t.subject}`);
+  open.addEventListener("click", () => openTicket(t.id));
+  return h("li", { class: "activity-item" },
+    h("span", { class: "avatar system", "aria-hidden": "true" }, icon("trash", "icon icon-sm")),
+    h("div", { class: "activity-body" }, h("p", {}, open),
+      h("ul", { class: "activity-details" },
+        h("li", {}, `${ownerName(t)} · archived by ${t.archived_by_name || "IT staff"} ${timeAgo(t.archived_at)}`))),
+    h("div", { class: "archive-side" },
+      h("span", { class: `badge no-dot ${days <= 3 ? "prio-5" : "chip"}` }, days ? `Deleted in ${days} day${days === 1 ? "" : "s"}` : "Deleting soon"),
+      restoreBtn(t)));
+}
+
+function renderArchive() {
+  const list = $("#archive-list");
+  list.setAttribute("aria-busy", "false");
+  const shown = archivePages.slice(archive.items);
+  list.replaceChildren(...(archive.items.length ? shown.map(archiveItem)
+    : [h("li", { class: "empty" }, icon("inbox"), h("strong", {}, "The archive is empty"),
+        h("span", {}, "Archived tickets appear here for 30 days before they're deleted."))]));
+}
+
+async function loadArchive() {
+  try {
+    archive.items = (await api("/api/admin/archive")).tickets;
+    renderArchive();
+  } catch (err) {
+    $("#archive-list").replaceChildren(h("li", { class: "empty" }, icon("inbox"), h("strong", {}, "Couldn't load the archive"), h("span", {}, err.message)));
+  }
 }
 
 // ---------- Views ----------
@@ -512,10 +619,11 @@ const VIEWS = {
   queue: ["Support queue", "Sorted by urgency: highest priority first, then oldest."],
   users: ["Users and roles", "Promote teammates to support staff. You can't remove your own admin role."],
   activity: ["Activity log", "Every change to tickets and roles, with who made it. Newest first."],
+  archive: ["Archive", "Archived tickets are deleted permanently, with all messages and images, 30 days after archiving. Restore one to bring it back."],
 };
 
 function route() {
-  const view = { "#users": "users", "#activity": "activity" }[location.hash] || "queue";
+  const view = { "#users": "users", "#activity": "activity", "#archive": "archive" }[location.hash] || "queue";
   for (const v of Object.keys(VIEWS)) {
     $(`#${v}-view`).hidden = v !== view;
     $(`#nav-${v}`).toggleAttribute("aria-current", v === view);
@@ -524,6 +632,7 @@ function route() {
   $(".seg").dataset.view = view;
   [$("#view-title").textContent, $("#view-sub").textContent] = VIEWS[view];
   if (view === "users") renderUsers();
+  if (view === "archive") loadArchive();
   if (view === "activity") {
     if (!activity.loaded) loadActivity();
     startActivityLive();
@@ -540,7 +649,6 @@ initShell();
 setupDrawer(drawer);
 followBottom(scroller());
 drawer.addEventListener("close", () => { stopChat(); opening = null; });
-$("#activity-more").addEventListener("click", () => loadActivity(true));
 Object.values(filters).forEach(el => el.addEventListener("input", () => { queuePages.reset(); renderQueue(false); }));
 window.addEventListener("hashchange", route);
 let wasOffline = !navigator.onLine;

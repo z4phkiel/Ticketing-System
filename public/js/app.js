@@ -367,7 +367,8 @@ export function setupDrawer(dialog) {
 
 /**
  * Previous / "Page 2 of 5" / Next under a list, hidden when everything fits on one page.
- * slice(items) returns the current page (kept in range as items change); onChange re-renders the list.
+ * slice(items, more) returns the current page (kept in range as items change); more = the server has
+ * older items not loaded yet, so Next stays available ("Page 3 of 3+"). onChange re-renders the list.
  */
 export function pager(list, label, size, onChange) {
   const prev = h("button", { class: "btn btn-secondary", type: "button" }, "Previous");
@@ -385,13 +386,14 @@ export function pager(list, label, size, onChange) {
   next.addEventListener("click", () => go(1));
   return {
     reset() { page = 1; },
-    slice(items) {
+    get page() { return page; },
+    slice(items, more = false) {
       const pages = Math.max(1, Math.ceil(items.length / size));
       page = Math.min(page, pages);
-      nav.hidden = pages <= 1;
-      status.textContent = `Page ${page} of ${pages}`;
+      nav.hidden = pages <= 1 && !more;
+      status.textContent = `Page ${page} of ${pages}${more ? "+" : ""}`;
       prev.disabled = page === 1;
-      next.disabled = page === pages;
+      next.disabled = page === pages && !more;
       return items.slice((page - 1) * size, page * size);
     },
   };

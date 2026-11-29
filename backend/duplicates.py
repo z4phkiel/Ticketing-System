@@ -25,7 +25,7 @@ def find_candidates(subject, body, tickets, min_score, limit=5):
     new = tokens(f"{subject} {body}")
     scored = []
     for t in tickets:
-        if t.get("status") in ("closed", "ai_resolved") or t.get("duplicate_of"):
+        if t.get("status") in ("closed", "ai_resolved") or t.get("duplicate_of") or t.get("archived_at"):
             continue
         score = jaccard(new, tokens(f"{t['subject']} {t['body']}"))
         if score >= min_score:

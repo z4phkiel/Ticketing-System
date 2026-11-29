@@ -58,8 +58,10 @@ def create_app(settings=None, repo=None, ai=None, verify_token=None, push_sender
             try:
                 removed = service.purge_closed_images(repo)
                 recovered = service.recover_stuck_tickets(repo)
-                if removed or recovered:
-                    logging.info("Cleanup: deleted %s images, recovered %s stuck tickets", removed, recovered)
+                deleted = service.delete_archived_tickets(repo)
+                if removed or recovered or deleted:
+                    logging.info("Cleanup: deleted %s images, recovered %s stuck tickets, deleted %s archived tickets",
+                                 removed, recovered, deleted)
             except Exception:
                 logging.exception("Background cleanup failed")
             finally:
@@ -170,8 +172,9 @@ def register_routes(app):
         """All of my tickets, or with ?since= only those changed since then (live list)."""
         now = now_iso()  # the next ?since= cursor; server time, so a wrong device clock can't skip updates
         since = service.overlap_since(request.args.get("since"))
+        # the full list leaves archived tickets out; live updates include them (archived=true) so the page drops them
         items = (_repo().user_tickets_changed_since(g.user["uid"], since) if since
-                 else _repo().tickets_for_user(g.user["uid"]))
+                 else [t for t in _repo().tickets_for_user(g.user["uid"]) if not t.get("archived_at")])
         items.sort(key=lambda t: t["created_at"], reverse=True)
         return {"tickets": [service.user_view(t) for t in items], "now": now}
 
@@ -245,7 +248,9 @@ def register_routes(app):
         """The queue, or with ?since= only tickets changed since then (live queue, few reads)."""
         now = now_iso()  # next ?since= cursor (server time)
         since = service.overlap_since(request.args.get("since"))
-        items = _repo().tickets_changed_since(since) if since else _repo().recent_tickets(500)
+        # the full queue leaves archived tickets out; live updates include them (archived_at set) so the page drops them
+        items = (_repo().tickets_changed_since(since) if since
+                 else [t for t in _repo().recent_tickets(500) if not t.get("archived_at")])
         for key in ("status", "category", "queue"):
             value = request.args.get(key)
             if value:
@@ -257,6 +262,23 @@ def register_routes(app):
     def admin_update(tid):
         t = service.admin_update(_repo(), g.user, tid, _json())
         return {"ticket": t, "messages": _messages(tid)}
+
+    @app.post("/api/admin/tickets/<tid>/archive")
+    @role_required("admin")
+    def archive_ticket(tid):
+        """Soft delete: moves the ticket to the Archive; it is deleted for good after 30 days unless restored."""
+        return {"ticket": service.archive_ticket(_repo(), g.user, tid)}
+
+    @app.post("/api/admin/tickets/<tid>/restore")
+    @role_required("admin")
+    def restore_ticket(tid):
+        return {"ticket": service.restore_ticket(_repo(), g.user, tid)}
+
+    @app.get("/api/admin/archive")
+    @role_required("admin")
+    def archived_tickets():
+        items = sorted(_repo().archived_tickets(), key=lambda t: t["archived_at"], reverse=True)
+        return {"tickets": items}
 
     @app.get("/api/avatars")
     @role_required("user", "admin")

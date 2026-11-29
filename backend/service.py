@@ -15,6 +15,7 @@ STATUSES = ("pending_ai", "ai_resolved", "open", "in_progress", "closed")
 QUEUES = ("billing", "technical", "account", "general")
 SUBJECT_LEN, BODY_LEN, REPLY_LEN = (3, 150), (10, 5000), (1, 5000)
 IMAGE_RETENTION_DAYS = 3  # images are deleted this long after a ticket is closed
+ARCHIVE_DAYS = 30  # archived tickets, with all their messages and images, are deleted this long after archiving
 MAX_IMAGE_BYTES = 900_000  # stored in one Firestore document (1 MiB limit); the browser compresses first
 IMAGE_SIGNATURES = {
     "image/jpeg": lambda b: b[:3] == b"\xff\xd8\xff",
@@ -168,7 +169,8 @@ def user_view(t):
     """What a ticket owner may see: no AI internals, priority, or links to other tickets."""
     keys = ("id", "subject", "body", "status", "category", "created_at", "updated_at",
             "closed_at", "purge_after", "images_deleted")
-    return {**{k: t.get(k) for k in keys}, "already_tracked": bool(t.get("duplicate_of"))}
+    return {**{k: t.get(k) for k in keys}, "already_tracked": bool(t.get("duplicate_of")),
+            "archived": bool(t.get("archived_at"))}
 
 
 def _fallback_ai(settings, error, candidates):
@@ -218,11 +220,56 @@ def submit_ticket(repo, ai_service, settings, user, subject, body):
 
 
 def get_visible_ticket(repo, user, tid):
-    """Owners and admins only. Others get 404 so ticket IDs cannot be probed."""
+    """Owners and admins only. Others get 404 so ticket IDs cannot be probed. Archived tickets are staff-only."""
     t = repo.get_ticket(tid)
-    if not t or (user["role"] != "admin" and t["user_id"] != user["uid"]):
+    if not t or (user["role"] != "admin" and (t["user_id"] != user["uid"] or t.get("archived_at"))):
         raise ServiceError("Ticket not found.", 404)
     return t
+
+
+def ensure_active(t):
+    """Archived tickets are read-only until restored."""
+    if t.get("archived_at"):
+        raise ServiceError("This ticket is archived. Restore it first.", 409)
+
+
+def archive_ticket(repo, admin, tid):
+    """Soft delete: hides the ticket; it is deleted for good ARCHIVE_DAYS later unless restored."""
+    t = get_visible_ticket(repo, admin, tid)
+    ensure_active(t)
+    now = datetime.now(timezone.utc)
+    fields = {"archived_at": now.isoformat(), "delete_after": (now + timedelta(days=ARCHIVE_DAYS)).isoformat(),
+              "archived_by": admin["uid"], "archived_by_name": display_name(admin), "updated_at": now_iso()}
+    repo.update_ticket(tid, fields)
+    if t.get("duplicate_of"):  # an archived report no longer counts toward its original
+        repo.increment_duplicates(t["duplicate_of"], -1)
+    audit(repo, "ticket_archived", admin, ticket_id=tid, ticket_subject=t["subject"], delete_after=fields["delete_after"])
+    return repo.get_ticket(tid)
+
+
+def restore_ticket(repo, admin, tid):
+    t = get_visible_ticket(repo, admin, tid)
+    if not t.get("archived_at"):
+        raise ServiceError("This ticket isn't archived.", 409)
+    repo.update_ticket(tid, {"archived_at": None, "delete_after": None, "archived_by": None,
+                             "archived_by_name": None, "updated_at": now_iso()})
+    if t.get("duplicate_of"):
+        repo.increment_duplicates(t["duplicate_of"])
+    audit(repo, "ticket_restored", admin, ticket_id=tid, ticket_subject=t["subject"])
+    return repo.get_ticket(tid)
+
+
+def delete_archived_tickets(repo, now=None):
+    """Permanently deletes tickets archived ARCHIVE_DAYS ago: the ticket, its messages and its images."""
+    now = now or now_iso()
+    deleted = 0
+    for t in repo.tickets_due_for_delete(now):
+        for aid in repo.attachment_ids_for_ticket(t["id"]):
+            repo.delete_attachment(aid)
+        repo.delete_ticket(t["id"])
+        audit(repo, "ticket_deleted", "system", ticket_id=t["id"], ticket_subject=t.get("subject"))
+        deleted += 1
+    return deleted
 
 
 def reopen_ticket(repo, user, tid):
@@ -308,6 +355,7 @@ def decode_image(image):
 
 def reply_ticket(repo, user, tid, body, image=None):
     t = get_visible_ticket(repo, user, tid)
+    ensure_active(t)
     if image is None:
         body = clean_text(body, "Reply", REPLY_LEN)
     else:  # text is optional with an image
@@ -408,6 +456,7 @@ def delete_message(repo, user, tid, mid, scope):
     """scope 'me' hides the message for this person only; 'everyone' erases its text and image for all.
     Everyone-deletes are allowed for your own messages, and for staff on any message."""
     t = get_visible_ticket(repo, user, tid)
+    ensure_active(t)
     m = repo.get_message(tid, mid)
     if not m or user["uid"] in (m.get("hidden_for") or []):
         raise ServiceError("Message not found.", 404)
@@ -432,6 +481,7 @@ def delete_message(repo, user, tid, mid, scope):
 
 def admin_update(repo, admin, tid, changes):
     t = get_visible_ticket(repo, admin, tid)
+    ensure_active(t)
     fields = {}
     if "status" in changes:
         if changes["status"] not in STATUSES or changes["status"] == "pending_ai":

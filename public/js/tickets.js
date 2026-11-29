@@ -69,6 +69,11 @@ function startListLive() {
     let dirty = false;
     for (const t of data.tickets) {
       const i = tickets.findIndex(x => x.id === t.id);
+      if (t.archived) { // removed by IT staff
+        if (i > -1) { tickets.splice(i, 1); dirty = true; }
+        if (chat?.id === t.id) { drawer.close(); toast("This ticket was removed by IT support.", "info"); }
+        continue;
+      }
       if (i === -1) { tickets.unshift(t); dirty = true; }
       else if (tickets[i].updated_at !== t.updated_at) {
         if (tickets[i].status !== t.status) changedStatus.push(t.id);
