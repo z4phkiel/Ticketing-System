@@ -76,6 +76,7 @@ backend/.env
 __pycache__/
 .pytest_cache/
 *service-account*.json
+!backend/service-account.example.json
 *firebase-adminsdk*.json
 
 
@@ -87,6 +88,7 @@ __pycache__/
 # Markdown docs stay local (the AI knowledge base is needed by the deployed backend)
 *.md
 !backend/knowledge_base.md
+!SETUP.md
 
 # Files containing API keys (copy public/js/config.example.js to config.js)
 public/js/config.js
