@@ -220,6 +220,7 @@ textarea.input { min-height: 140px; resize: vertical; line-height: 1.5; }
 .container { width: 100%; max-width: 1200px; margin: 0 auto; padding: 20px 16px 48px; }
 .page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
 .page-head p { margin-top: 4px; }
+.page-head > div { flex: 1 1 320px; min-width: 0; } /* long subtitles wrap instead of pushing the tabs to a new line */
 .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); }
 .card-pad { padding: 20px; }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }

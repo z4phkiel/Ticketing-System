@@ -587,9 +587,8 @@ function archiveItem(t) {
   open.addEventListener("click", () => openTicket(t.id));
   return h("li", { class: "activity-item" },
     h("span", { class: "avatar system", "aria-hidden": "true" }, icon("trash", "icon icon-sm")),
-    h("div", { class: "activity-body" }, h("p", {}, open),
-      h("ul", { class: "activity-details" },
-        h("li", {}, `${ownerName(t)} · archived by ${t.archived_by_name || "IT staff"} ${timeAgo(t.archived_at)}`))),
+    h("div", { class: "activity-body" }, h("p", {}, h("strong", {}, t.archived_by_name || "IT staff"), " archived ", open),
+      h("ul", { class: "activity-details" }, h("li", {}, `Opened by ${ownerName(t)} · archived ${timeAgo(t.archived_at)}`))),
     h("div", { class: "archive-side" },
       h("span", { class: `badge no-dot ${days <= 3 ? "prio-5" : "chip"}` }, days ? `Deleted in ${days} day${days === 1 ? "" : "s"}` : "Deleting soon"),
       restoreBtn(t)));
@@ -619,7 +618,7 @@ const VIEWS = {
   queue: ["Support queue", "Sorted by urgency: highest priority first, then oldest."],
   users: ["Users and roles", "Promote teammates to support staff. You can't remove your own admin role."],
   activity: ["Activity log", "Every change to tickets and roles, with who made it. Newest first."],
-  archive: ["Archive", "Archived tickets are deleted permanently, with all messages and images, 30 days after archiving. Restore one to bring it back."],
+  archive: ["Archive", "Deleted permanently after 30 days, with all messages and images."],
 };
 
 function route() {
