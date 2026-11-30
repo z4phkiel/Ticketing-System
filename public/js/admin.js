@@ -418,16 +418,24 @@ async function discardPending() {
   return !!ok;
 }
 
-/** The More button: duplicate link, archive. */
+/** The More button: queue, duplicate link, archive. */
 async function moreActions(t) {
   const choice = await choose({
     title: "More actions", text: `${shortId(t.id)} · ${t.subject}`,
     buttons: [
+      { label: `Change queue (${QUEUES[t.queue] || t.queue})`, value: "queue", cls: "btn-secondary", icon: "layers" },
       { label: t.duplicate_of ? `Unlink from ${shortId(t.duplicate_of)}` : "Mark as duplicate", value: "dup", cls: "btn-secondary", icon: "link" },
       { label: "Archive ticket", value: "archive", cls: "btn-danger", icon: "trash" },
       { label: "Cancel", value: "", cls: "btn-ghost" }],
   });
-  if (choice === "dup" && t.duplicate_of) {
+  if (choice === "queue") {
+    const queue = await choose({
+      title: "Move to which queue?", text: `It's in the ${QUEUES[t.queue] || t.queue} queue now.`,
+      buttons: [...Object.entries(QUEUES).filter(([k]) => k !== t.queue).map(([k, v]) => ({ label: v, value: k, cls: "btn-secondary" })),
+        { label: "Cancel", value: "", cls: "btn-ghost" }],
+    });
+    if (queue) patch(null, t.id, { queue }, `Moved to the ${QUEUES[queue]} queue.`);
+  } else if (choice === "dup" && t.duplicate_of) {
     confirmPatch(null, t, { title: `Unlink from ${shortId(t.duplicate_of)}?`, text: "It will no longer count as a duplicate.",
       label: "Unlink", changes: { duplicate_of: null }, success: "Duplicate link removed." });
   } else if (choice === "dup") {
