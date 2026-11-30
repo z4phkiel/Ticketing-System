@@ -194,11 +194,6 @@ function applyLive(t) {
   upsert(t);
 }
 
-function select(id, options, value) {
-  return h("select", { class: "input", id },
-    ...Object.entries(options).map(([v, label]) => h("option", { value: v, selected: String(v) === String(value ?? "") }, label)));
-}
-
 function analysisCard(t) {
   const ai = t.ai || {};
   if (!ai.model && !ai.error) return null;
@@ -226,40 +221,18 @@ function analysisCard(t) {
   return card;
 }
 
-function fieldsForm(t) {
-  const admins = Object.fromEntries([["", "Unassigned"], ...users.filter(u => u.role === "admin").map(u => [u.uid, displayName(u)])]);
-  const statuses = Object.fromEntries(Object.entries(STATUS).filter(([k]) => k !== "pending_ai" || t.status === "pending_ai"));
-  const priorities = Object.fromEntries([5, 4, 3, 2, 1].map(p => [p, `P${p} ${PRIORITY[p]}`]));
-  const field = (label, id, control, full) => h("div", { class: `field${full ? " full" : ""}` }, h("label", { for: id }, label), control);
-  const save = h("button", { class: "btn", type: "submit", "data-needs-online": true }, "Save changes");
-  const form = h("form", { class: "fields" },
-    field("Status", "u-status", select("u-status", statuses, t.status)),
-    field("Priority", "u-priority", select("u-priority", priorities, t.priority)),
-    field("Category", "u-category", select("u-category", CATEGORY, t.category)),
-    field("Queue", "u-queue", select("u-queue", QUEUES, t.queue)),
-    field("Assignee", "u-assignee", select("u-assignee", admins, t.assigned_to || ""), true),
-    field("Duplicate of (ticket ID)", "u-dup", h("input", { class: "input", id: "u-dup", value: t.duplicate_of || "", placeholder: "Leave empty if not a duplicate", autocomplete: "off" }), true),
-    h("div", { class: "full", style: "display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap" }, archiveBtn(t), save));
-  form.addEventListener("submit", e => {
-    e.preventDefault();
-    const next = {
-      status: $("#u-status").value, priority: Number($("#u-priority").value), category: $("#u-category").value,
-      queue: $("#u-queue").value, assigned_to: $("#u-assignee").value || null, duplicate_of: $("#u-dup").value.trim() || null,
-    };
-    const changes = Object.fromEntries(Object.entries(next).filter(([k, v]) => v !== (t[k] ?? null)));
-    if (!Object.keys(changes).length) return toast("Nothing changed.", "info");
-    patch(save, t.id, changes, "Ticket updated.");
-  });
-  return h("details", { class: "card card-pad section" }, h("summary", {}, "Update ticket"), form);
-}
-
 function renderHeader(t, prev) {
   $("#drawer-id").textContent = `${shortId(t.id)} · ${ownerName(t)} · ${fullTime(t.created_at)}`;
   $("#drawer-title").textContent = t.subject;
   const status = statusBadge(t.status);
   if (prev && prev.id === t.id && prev.status !== t.status) status.classList.add("pop");
-  $("#drawer-badges").replaceChildren(...[priorityBadge(t.priority), status, categoryChip(t.category),
-    t.assigned_to && h("span", { class: "badge chip" }, `Assigned: ${userName(t.assigned_to)}`)].filter(Boolean));
+  const chips = [priorityBadge(t.priority), status, categoryChip(t.category),
+    (t.assigned_to || !t.archived_at) && h("span", { class: "badge chip" }, t.assigned_to ? `Assigned: ${userName(t.assigned_to)}` : "Unassigned")].filter(Boolean);
+  if (!t.archived_at) editChips(t, chips); // archived tickets are read-only
+  $("#drawer-badges").replaceChildren(...chips);
+  $("#drawer-actions").replaceChildren(...quickActions(t));
+  $("#drawer-more").hidden = !!t.archived_at;
+  $("#send-close")?.toggleAttribute("hidden", t.status === "closed");
 }
 
 /** Builds the whole panel. The conversation is kept in `chat` and redrawn into the new thread element. */
@@ -277,7 +250,9 @@ function showTicket(t) {
       h("p", { class: "small" }, "The customer was told the issue is already being tracked.")));
     if (t.status !== "closed") {
       const close = h("button", { class: "btn btn-secondary", type: "button", "data-needs-online": true }, "Close as duplicate");
-      close.addEventListener("click", () => patch(close, t.id, { status: "closed" }, "Closed as duplicate."));
+      close.addEventListener("click", () => confirmPatch(close, t, {
+        title: "Close as duplicate?", text: `It's closed and stays linked to ${shortId(t.duplicate_of)}.`,
+        label: "Close as duplicate", changes: { status: "closed" }, success: "Closed as duplicate." }));
       row.append(close);
     }
     parts.push(row);
@@ -288,7 +263,7 @@ function showTicket(t) {
     parts.push(h("div", { class: "notice warn" }, icon("layers"),
       h("span", {}, `${t.duplicate_count} other report${t.duplicate_count > 1 ? "s" : ""} linked to this ticket. This may be a wider incident.`)));
   }
-  parts.push(analysisCard(t), t.archived_at ? null : fieldsForm(t),
+  parts.push(analysisCard(t),
     h("section", { "aria-label": "Conversation" }, h("h3", { style: "margin-bottom:12px" }, "Conversation"),
       h("div", { class: "thread", id: "thread" }, h("div", { class: "skeleton line" })), typingBubble()),
     h("details", { class: "small muted" }, h("summary", {}, "Original description"), h("p", { style: "white-space:pre-wrap;margin-top:8px" }, t.body)));
@@ -310,7 +285,10 @@ function renderComposer(t) {
   }
   const input = h("textarea", { class: "input", maxlength: "5000", "aria-label": "Message to user", placeholder: "Message the user… (Ctrl+Enter to send)" });
   const send = h("button", { class: "btn", type: "submit", "data-needs-online": true }, icon("send"), "Send");
-  const actions = [send];
+  const sendClose = h("button", { class: "btn btn-secondary", type: "button", id: "send-close", "data-needs-online": true, hidden: t.status === "closed" },
+    icon("check"), "Send & close");
+  const actions = [sendClose, send];
+  let closeAfter = false;
   const draft = t.ai?.suggested_response;
   if (draft && t.status !== "ai_resolved") {
     const use = h("button", { class: "btn btn-ai", type: "button" }, icon("sparkle"), "Use AI draft");
@@ -320,8 +298,18 @@ function renderComposer(t) {
   const form = h("form", { class: "composer" });
   const attach = attachControls(input, form);
   form.append(attach.preview, input, h("div", { class: "actions" }, attach.button, attach.input, ...actions));
+  sendClose.addEventListener("click", async () => {
+    if ((!input.value.trim() && !attach.get()) || send.disabled) return input.focus();
+    const ok = await choose({ title: "Send and close this ticket?", text: "Your reply is sent, then the ticket is closed.",
+      buttons: [{ label: "Send and close", value: "yes", icon: "send" }, { label: "Cancel", value: "", cls: "btn-ghost" }] });
+    if (!ok) return input.focus();
+    closeAfter = true;
+    form.requestSubmit(send);
+  });
   form.addEventListener("submit", async e => {
     e.preventDefault();
+    const close = closeAfter;
+    closeAfter = false;
     const img = attach.get();
     if ((!input.value.trim() && !img) || send.disabled) return input.focus();
     const body = { body: input.value.trim() };
@@ -336,6 +324,7 @@ function renderComposer(t) {
         appendMessages($("#thread"), scroller(), mergeMessages(chat.messages, data.messages), ctxFor(data.ticket), true);
         chat.live.kick();
       }
+      if (close && data.ticket.status !== "closed") await patch(null, t.id, { status: "closed" }, "Reply sent and ticket closed.");
     } catch (err) {
       toast(err.message, "error");
     } finally {
@@ -350,7 +339,7 @@ function renderComposer(t) {
 }
 
 async function patch(btn, id, changes, success) {
-  busy(btn, true);
+  if (btn) busy(btn, true);
   try {
     const data = await api(`/api/admin/tickets/${encodeURIComponent(id)}`, { method: "PATCH", body: changes });
     if (chat) mergeMessages(chat.messages, data.messages);
@@ -358,9 +347,113 @@ async function patch(btn, id, changes, success) {
     showTicket(data.ticket);
     toast(success, "success");
   } catch (err) {
-    busy(btn, false);
+    if (btn) busy(btn, false);
     toast(err.message, "error");
   }
+}
+
+// ---------- Ticket actions: header badges, quick actions, More menu. Every change is confirmed first. ----------
+
+/** Asks before saving, so a stray click or tap never changes a ticket. */
+async function confirmPatch(btn, t, { title, text, label, changes, success }) {
+  const ok = await choose({ title, text, buttons: [{ label, value: "yes" }, { label: "Cancel", value: "", cls: "btn-ghost" }] });
+  if (ok) await patch(btn, t.id, changes, success);
+}
+
+/** Turns a header badge into a dropdown. The badge keeps showing the saved value until the change is confirmed. */
+function editChip(badge, label, pairs, value, onPick) {
+  const sel = h("select", { "aria-label": label, "data-needs-online": true },
+    ...pairs.map(([v, text]) => h("option", { value: v, selected: v === String(value) }, text)));
+  sel.addEventListener("change", () => {
+    const v = sel.value;
+    sel.value = String(value);
+    sel.blur();
+    onPick(v, pairs.find(p => p[0] === v)[1]);
+  });
+  badge.classList.add("badge-edit");
+  badge.append(icon("chevron", "icon icon-sm"), sel);
+}
+
+function editChips(t, [prio, status, category, assignee]) {
+  const priorities = [5, 4, 3, 2, 1].map(p => [String(p), `P${p} ${PRIORITY[p]}`]);
+  const statuses = Object.entries(STATUS).filter(([k]) => k !== "pending_ai" || t.status === "pending_ai");
+  const admins = [["", "Unassigned"], ...users.filter(u => u.role === "admin").map(u => [u.uid, displayName(u)])];
+  if (t.assigned_to && !admins.some(([uid]) => uid === t.assigned_to)) admins.push([t.assigned_to, userName(t.assigned_to)]);
+  const ask = (field, name, from, value, to) => confirmPatch(null, t, {
+    title: `Change ${name} to ${to}?`, text: `It's ${from} now.`, label: `Change ${name}`,
+    changes: { [field]: value }, success: `${name[0].toUpperCase()}${name.slice(1)} changed to ${to}.` });
+  editChip(prio, "Priority", priorities, t.priority, (v, to) => ask("priority", "priority", `P${t.priority} ${PRIORITY[t.priority]}`, Number(v), to));
+  editChip(status, "Status", statuses, t.status, (v, to) => ask("status", "status", STATUS[t.status], v, to));
+  editChip(category, "Category", Object.entries(CATEGORY), t.category, (v, to) => ask("category", "category", CATEGORY[t.category] || t.category, v, to));
+  editChip(assignee, "Assignee", admins, t.assigned_to || "", (v, to) => confirmPatch(null, t, {
+    title: v ? `Assign to ${to}?` : "Unassign this ticket?",
+    text: t.assigned_to ? `It's assigned to ${userName(t.assigned_to)} now.` : "It's unassigned now.",
+    label: v ? "Assign" : "Unassign", changes: { assigned_to: v || null }, success: v ? `Assigned to ${to}.` : "Ticket unassigned." }));
+}
+
+/** One-click next steps for the ticket's status (each still confirmed). */
+function quickActions(t) {
+  if (t.archived_at || t.status === "pending_ai") return [];
+  const action = (iconName, label, opts) => {
+    const b = h("button", { class: "btn btn-secondary", type: "button", "data-needs-online": true }, icon(iconName), label);
+    b.addEventListener("click", () => confirmPatch(b, t, opts));
+    return b;
+  };
+  const from = `It's ${STATUS[t.status]} now`;
+  return [
+    t.status === "open" && action("zap", "Start working", {
+      title: "Start working on this ticket?", text: `${from}. It moves to In progress${t.assigned_to ? "" : " and is assigned to you"}.`,
+      label: "Start working", changes: t.assigned_to ? { status: "in_progress" } : { status: "in_progress", assigned_to: me.uid },
+      success: "Ticket is in progress." }),
+    t.status === "in_progress" && t.assigned_to !== me.uid && action("user", "Assign to me", {
+      title: "Assign this ticket to you?", text: t.assigned_to ? `It's assigned to ${userName(t.assigned_to)} now.` : "It's unassigned now.",
+      label: "Assign to me", changes: { assigned_to: me.uid }, success: "Assigned to you." }),
+    ["ai_resolved", "closed"].includes(t.status) && action("refresh", "Reopen", {
+      title: "Reopen this ticket?", text: `${from}. It moves back to Open.`, label: "Reopen", changes: { status: "open" }, success: "Ticket reopened." }),
+    t.status !== "closed" && action("check", "Close ticket", {
+      title: "Close this ticket?", text: `${from}. The user can still see it.`, label: "Close ticket", changes: { status: "closed" }, success: "Ticket closed." }),
+  ].filter(Boolean);
+}
+
+/** The More button: queue, duplicate link, archive. */
+async function moreActions(t) {
+  const choice = await choose({
+    title: "More actions", text: `${shortId(t.id)} · ${t.subject}`,
+    buttons: [
+      { label: `Change queue (${QUEUES[t.queue] || t.queue})`, value: "queue", cls: "btn-secondary", icon: "layers" },
+      { label: t.duplicate_of ? `Unlink from ${shortId(t.duplicate_of)}` : "Mark as duplicate", value: "dup", cls: "btn-secondary", icon: "link" },
+      { label: "Archive ticket", value: "archive", cls: "btn-danger", icon: "trash" },
+      { label: "Cancel", value: "", cls: "btn-ghost" }],
+  });
+  if (choice === "queue") {
+    const queue = await choose({
+      title: "Move to which queue?", text: `It's in the ${QUEUES[t.queue] || t.queue} queue now.`,
+      buttons: [...Object.entries(QUEUES).filter(([k]) => k !== t.queue).map(([k, v]) => ({ label: v, value: k, cls: "btn-secondary" })),
+        { label: "Cancel", value: "", cls: "btn-ghost" }],
+    });
+    if (queue) patch(null, t.id, { queue }, `Moved to the ${QUEUES[queue]} queue.`);
+  } else if (choice === "dup" && t.duplicate_of) {
+    confirmPatch(null, t, { title: `Unlink from ${shortId(t.duplicate_of)}?`, text: "It will no longer count as a duplicate.",
+      label: "Unlink", changes: { duplicate_of: null }, success: "Duplicate link removed." });
+  } else if (choice === "dup") {
+    markDuplicate(t);
+  } else if (choice === "archive") {
+    archiveTicket(t);
+  }
+}
+
+async function markDuplicate(t) {
+  const input = h("input", { class: "input", autocomplete: "off", autofocus: true, "aria-label": "Original ticket ID", placeholder: "Original ticket ID, e.g. #AB12CD" });
+  const choice = await choose({
+    title: "Mark as a duplicate?", text: "Link this ticket to the original. You can then close it as a duplicate.", body: input,
+    buttons: [{ label: "Mark as duplicate", value: "dup", icon: "link" }, { label: "Cancel", value: "", cls: "btn-ghost" }],
+  });
+  const typed = input.value.trim().replace(/^#/, "");
+  if (choice !== "dup") return;
+  if (!typed) return toast("Enter the original ticket's ID.", "info");
+  // short IDs (#AB12CD) are matched against the loaded queue; anything else is sent as a full ID
+  const original = all.find(x => x.id === typed || shortId(x.id) === `#${typed.toUpperCase()}`)?.id || typed;
+  patch(null, t.id, { duplicate_of: original }, `Marked as a duplicate of ${shortId(original)}.`);
 }
 
 // ---------- Users ----------
@@ -530,28 +623,22 @@ const archive = { items: [] };
 const archivePages = pager($("#archive-list").parentElement, "Archive pages", 20, () => renderArchive());
 const daysLeft = t => Math.max(0, Math.ceil((new Date(t.delete_after) - Date.now()) / 864e5));
 
-function archiveBtn(t) {
-  const btn = h("button", { class: "btn btn-danger", type: "button", "data-needs-online": true }, icon("trash"), "Archive ticket");
-  btn.addEventListener("click", async () => {
-    const choice = await choose({
-      title: "Archive this ticket?",
-      text: `It leaves the queue and the user's list right away. Everything in it (messages and images) is deleted permanently after ${ARCHIVE_DAYS} days. You can restore it from the Archive until then.`,
-      buttons: [{ label: "Archive ticket", value: "archive", cls: "btn-danger", icon: "trash" }, { label: "Cancel", value: "", cls: "btn-ghost" }],
-    });
-    if (choice !== "archive") return;
-    busy(btn, true);
-    try {
-      const { ticket } = await api(`/api/admin/tickets/${encodeURIComponent(t.id)}/archive`, { method: "POST" });
-      upsert(ticket);
-      archive.items.unshift(ticket);
-      drawer.close();
-      toast(`Ticket archived. It will be deleted permanently on ${fullTime(ticket.delete_after)}.`, "success", 7000);
-    } catch (err) {
-      busy(btn, false);
-      toast(err.message, "error");
-    }
+async function archiveTicket(t) {
+  const choice = await choose({
+    title: "Archive this ticket?",
+    text: `It leaves the queue and the user's list right away. Everything in it (messages and images) is deleted permanently after ${ARCHIVE_DAYS} days. You can restore it from the Archive until then.`,
+    buttons: [{ label: "Archive ticket", value: "archive", cls: "btn-danger", icon: "trash" }, { label: "Cancel", value: "", cls: "btn-ghost" }],
   });
-  return btn;
+  if (choice !== "archive") return;
+  try {
+    const { ticket } = await api(`/api/admin/tickets/${encodeURIComponent(t.id)}/archive`, { method: "POST" });
+    upsert(ticket);
+    archive.items.unshift(ticket);
+    drawer.close();
+    toast(`Ticket archived. It will be deleted permanently on ${fullTime(ticket.delete_after)}.`, "success", 7000);
+  } catch (err) {
+    toast(err.message, "error");
+  }
 }
 
 function restoreBtn(t, after) {
@@ -648,6 +735,7 @@ initShell();
 setupDrawer(drawer);
 followBottom(scroller());
 drawer.addEventListener("close", () => { stopChat(); opening = null; });
+$("#drawer-more").addEventListener("click", () => { if (current && !current.archived_at) moreActions(current); });
 Object.values(filters).forEach(el => el.addEventListener("input", () => { queuePages.reset(); renderQueue(false); }));
 window.addEventListener("hashchange", route);
 let wasOffline = !navigator.onLine;

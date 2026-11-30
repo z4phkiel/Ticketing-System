@@ -38,7 +38,7 @@ export function icon(name, cls = "icon") {
   svg.setAttribute("class", cls);
   svg.setAttribute("aria-hidden", "true");
   const use = document.createElementNS(ns, "use");
-  use.setAttribute("href", `/icons/sprite.svg?v=6#${name}`);
+  use.setAttribute("href", `/icons/sprite.svg?v=7#${name}`);
   svg.append(use);
   return svg;
 }
@@ -486,7 +486,7 @@ let sheet = null;
  * buttons: [{ label, value, cls, icon, id, autofocus }]. Resolves to the chosen value, or null
  * when cancelled (Cancel, Esc, or a click outside).
  */
-export function choose({ title, text, lead, buttons }) {
+export function choose({ title, text, lead, body, buttons }) {
   if (!sheet) {
     sheet = h("dialog", { class: "sheet", "aria-labelledby": "sheet-title", "aria-describedby": "sheet-text" },
       h("form", { method: "dialog", class: "sheet-inner" }));
@@ -497,6 +497,7 @@ export function choose({ title, text, lead, buttons }) {
     lead,
     h("h2", { id: "sheet-title" }, title),
     h("p", { class: "muted small", id: "sheet-text" }, text || ""),
+    body,
     ...buttons.map(b => h("button", { class: `btn btn-block${b.cls ? ` ${b.cls}` : ""}`, value: b.value, id: b.id, autofocus: b.autofocus },
       b.icon ? icon(b.icon) : null, b.label))].filter(Boolean));
   sheet.returnValue = "";

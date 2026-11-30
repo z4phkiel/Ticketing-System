@@ -318,6 +318,19 @@ textarea.input { min-height: 140px; resize: vertical; line-height: 1.5; }
 .drawer-head h2 { word-break: break-word; }
 .drawer-head .badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .drawer-head .btn-icon { margin-left: auto; flex: none; }
+.drawer-head .btn-icon + .btn-icon { margin-left: 0; }
+.drawer-head:has(.drawer-actions) { flex-wrap: wrap; }
+.drawer-head:has(.drawer-actions) > div:first-child { flex: 1 1 0; min-width: 0; } /* title keeps its row beside the buttons */
+.drawer-actions { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; } /* full header width, under the close button */
+@media (max-width: 767px) { .composer .actions:has(#send-close) .btn:not(.btn-icon), .drawer-actions .btn { flex: 1 1 auto; padding: 0 12px; } }
+.drawer-actions:empty { display: none; }
+/* Header badges that are dropdowns: the native select sits invisibly on top (phones get their own picker) */
+.badge-edit { position: relative; gap: 4px; cursor: pointer; transition: box-shadow var(--fast) var(--ease-out); }
+.badge-edit:hover { box-shadow: 0 0 0 1px currentColor; }
+.badge-edit:has(select:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
+.badge-edit .icon { width: 12px; height: 12px; margin-right: -3px; }
+.badge-edit select { position: absolute; left: 0; right: 0; top: -10px; bottom: -10px; width: 100%; opacity: 0; cursor: pointer; font-size: 16px; border: 0; } /* taller than the badge: 44px tap target */
+.badge-edit option { color: var(--fg); background: var(--card); }
 .drawer-body { flex: 1; overflow-y: auto; padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 16px; overscroll-behavior: contain; }
 .drawer-foot { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--border); }
 
@@ -342,6 +355,7 @@ textarea.input { min-height: 140px; resize: vertical; line-height: 1.5; }
 .notice.ai { background: var(--ai-soft); color: var(--notice-ai); }
 .notice.warn { background: var(--warn-soft); color: var(--notice-warn); }
 .notice.error { background: var(--danger-soft); color: var(--notice-error); }
+@media (max-width: 767px) { .notice:has(> .btn) { flex-wrap: wrap; } .notice > .btn { flex-basis: 100%; } } /* phones: the button gets its own row, the text keeps the width */
 /* "… is typing" bubble: unfolds under the conversation (uses .reveal), dots bounce gently */
 .typing-bubble {
   display: inline-flex; align-items: center; gap: 10px; padding: 10px 14px; margin-top: 12px;
