@@ -38,7 +38,7 @@ export function icon(name, cls = "icon") {
   svg.setAttribute("class", cls);
   svg.setAttribute("aria-hidden", "true");
   const use = document.createElementNS(ns, "use");
-  use.setAttribute("href", `/icons/sprite.svg?v=7#${name}`);
+  use.setAttribute("href", `/icons/sprite.svg?v=9#${name}`);
   svg.append(use);
   return svg;
 }
@@ -244,8 +244,12 @@ async function loadAvatars(messages, root) {
 }
 
 /** Switches light/dark (saved on this device, shared by the account menu and the login page). */
-export function switchTheme(dark, from) {
-  const apply = () => window.setTheme?.(dark);
+/** Mode: true/false (dark mode switches) or "light", "dark", "system". from: the control that was pressed. */
+export const switchTheme = (mode, from) => reveal(() => window.setTheme?.(mode), from);
+/** Theme (the look): "classic", "glass", "paper", "bold", "soft". */
+export const switchStyle = (style, from) => reveal(() => window.setStyle?.(style), from);
+
+function reveal(apply, from) {
   if (!document.startViewTransition) return apply();
   if (!from || reduceMotion()) return document.startViewTransition(apply); // cross-fade the whole page
   // the new theme is revealed by a circle growing from the toggle that was pressed
@@ -268,16 +272,40 @@ export function renderUserChip(me) {
 }
 
 /** Account dropdown: Profile, Dark mode, Sign out. Rebuilt on each open so it shows current details. */
+// Notifications are for ticket owners (AI answers, IT replies); push.js loads only when it's configured
+export const pushOffered = me => me?.role === "user" && !!config.VAPID_KEY;
+let push = null; // push.js once loaded, or { failed: true }
+let pushLoading = null;
+/** Loads push.js once (resolves to the module, or null if it couldn't load). */
+export const loadPush = () => pushLoading ||= import("./push.js").then(
+  m => { push = m; m.refreshPush().catch(() => {}); return m; },
+  () => { push = { failed: true }; return null; });
+
+/** Turns notifications on or off for this device. el is the switch (aria-checked); used by the menu and the settings page. */
+export async function togglePush(el) {
+  const on = el.getAttribute("aria-checked") !== "true";
+  if (!push?.enablePush) {
+    return toast(push?.failed ? "Notifications couldn't load. Check your connection and reload." : "One moment, then try again.", "info", 6000);
+  }
+  const why = on && await push.unsupportedReason();
+  if (why) return toast(why, "info", 9000); // explain instead of failing silently
+  el.disabled = true;
+  try {
+    await (on ? push.enablePush() : push.disablePush());
+    el.setAttribute("aria-checked", String(on));
+    stretchKnob(el);
+    toast(on ? "Notifications are on. A test notification is on its way." : "Notifications are off for this device.", "success");
+  } catch (err) {
+    toast(err.message || "Couldn't change notifications.", "error");
+  } finally {
+    el.disabled = false;
+  }
+}
+
 function setupUserMenu(me) {
   const chip = $("#user-chip"), menu = $("#user-menu");
   if (!chip || !menu) return;
-  // Notifications are for ticket owners (AI answers, IT replies); the module loads only when configured
-  const pushOffered = me?.role === "user" && !!config.VAPID_KEY;
-  let push = null;
-  if (pushOffered) {
-    import("./push.js").then(m => { push = m; m.refreshPush().catch(() => {}); })
-      .catch(() => { push = { failed: true }; });
-  }
+  if (pushOffered(me)) loadPush(); // keeps this device's notification token fresh; the switch is on the Settings page
   const items = () => [...menu.querySelectorAll('[role^="menuitem"]')];
   const close = (refocus = false) => {
     menu.classList.remove("open");
@@ -294,42 +322,18 @@ function setupUserMenu(me) {
       stretchKnob(theme);
       switchTheme(dark, theme.querySelector(".switch"));
     });
-    let notes = null;
-    if (pushOffered) {
-      notes = h("button", { class: "menu-item", type: "button", role: "menuitemcheckbox",
-        "aria-checked": String(!!push?.pushEnabled?.()) },
-      icon("bell"), "Notifications", h("span", { class: "switch", "aria-hidden": "true" }));
-      notes.addEventListener("click", async () => {
-        const on = notes.getAttribute("aria-checked") !== "true";
-        if (!push?.enablePush) {
-          return toast(push?.failed ? "Notifications couldn't load. Check your connection and reload." : "One moment, then try again.", "info", 6000);
-        }
-        const why = on && await push.unsupportedReason();
-        if (why) return toast(why, "info", 9000); // explain instead of failing silently
-        notes.disabled = true;
-        try {
-          await (on ? push.enablePush() : push.disablePush());
-          notes.setAttribute("aria-checked", String(on));
-          stretchKnob(notes);
-          toast(on ? "Notifications are on. A test notification is on its way." : "Notifications are off for this device.", "success");
-        } catch (err) {
-          toast(err.message || "Couldn't change notifications.", "error");
-        } finally {
-          notes.disabled = false;
-        }
-      });
-    }
     const signOutItem = h("button", { class: "menu-item", type: "button", role: "menuitem" }, icon("logout"), "Sign out");
     signOutItem.addEventListener("click", () => { close(); confirmSignOut(me); });
-    menu.replaceChildren(...[ // notes is null for staff; replaceChildren would print "null"
+    menu.replaceChildren(
       h("div", { class: "menu-head" }, avatarEl(me),
         h("span", {}, h("strong", {}, displayName(me)), h("small", {}, me?.role === "admin" ? "IT staff" : "User"))),
       h("a", { class: "menu-item", role: "menuitem", href: "/profile", "aria-current": location.pathname === "/profile" ? "page" : null },
         icon("user"), "Profile"),
+      h("a", { class: "menu-item", role: "menuitem", href: "/settings", "aria-current": location.pathname === "/settings" ? "page" : null },
+        icon("settings"), "Settings"),
       theme,
-      notes,
       h("hr"),
-      signOutItem].filter(Boolean));
+      signOutItem);
   };
   chip.addEventListener("click", () => {
     if (menu.classList.contains("open")) return close();

@@ -22,7 +22,7 @@ export async function unsupportedReason() {
   return null;
 }
 
-export const pushEnabled = () => Notification.permission === "granted" && !!localStorage.getItem(KEY);
+export const pushEnabled = () => "Notification" in window && Notification.permission === "granted" && !!localStorage.getItem(KEY);
 
 async function deviceToken() {
   const registration = await navigator.serviceWorker.ready;

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2563EB">
+  <script src="/js/theme.js"></script>
+  <title>Settings · AI Support Desk</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="/css/style.css">
+  <script type="module" src="/js/settings.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <a class="brand" href="/" id="home-link">
+      <svg aria-hidden="true"><use href="/icons/sprite.svg?v=9#logo"/></svg>
+      <span>AI Support Desk<small>Settings</small></span>
+    </a>
+    <div class="header-actions">
+      <button class="btn btn-secondary" id="install-btn" type="button" hidden>
+        <svg class="icon" aria-hidden="true"><use href="/icons/sprite.svg?v=9#download"/></svg><span>Install app</span></button>
+      <div class="user-menu">
+        <button class="user-chip" id="user-chip" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu"></button>
+        <div class="menu" id="user-menu" role="menu" aria-label="Account"></div>
+      </div>
+      <button class="btn btn-ghost btn-icon" id="signout-btn" type="button" aria-label="Sign out" title="Sign out">
+        <svg class="icon" aria-hidden="true"><use href="/icons/sprite.svg?v=9#logout"/></svg></button>
+    </div>
+  </header>
+
+  <main class="container narrow">
+    <div class="page-head">
+      <div>
+        <h1>Settings</h1>
+        <p class="muted">These settings apply to this device.</p>
+      </div>
+      <a class="btn btn-secondary" href="/" id="back-link">Back</a>
+    </div>
+
+    <div class="profile-grid">
+      <section class="card card-pad" aria-labelledby="theme-title">
+        <h2 id="theme-title">Theme</h2>
+        <div class="choices theme-choices" id="theme-choices" role="radiogroup" aria-labelledby="theme-title"></div>
+        <p class="muted small" style="margin-top:12px">Every theme has a light and a dark version. Choose which one below.</p>
+      </section>
+
+      <section class="card card-pad" aria-labelledby="mode-title">
+        <h2 id="mode-title">Mode</h2>
+        <div class="choices mode-choices" role="radiogroup" aria-labelledby="mode-title">
+          <label class="choice"><input type="radio" name="mode" value="system"><svg class="icon" aria-hidden="true"><use href="/icons/sprite.svg?v=9#monitor"/></svg><span class="choice-label">System</span></label>
+          <label class="choice"><input type="radio" name="mode" value="light"><svg class="icon" aria-hidden="true"><use href="/icons/sprite.svg?v=9#sun"/></svg><span class="choice-label">Light</span></label>
+          <label class="choice"><input type="radio" name="mode" value="dark"><svg class="icon" aria-hidden="true"><use href="/icons/sprite.svg?v=9#moon"/></svg><span class="choice-label">Dark</span></label>
+        </div>
+        <p class="muted small" style="margin-top:12px">System follows your device's light or dark setting.</p>
+      </section>
+
+      <section class="card card-pad" aria-labelledby="text-title">
+        <h2 id="text-title">Text size</h2>
+        <div class="choices text-choices" role="radiogroup" aria-labelledby="text-title">
+          <label class="choice"><input type="radio" name="text" value="small"><span class="text-sample" style="font-size:0.85rem" aria-hidden="true">Aa</span><span class="choice-label">Small</span></label>
+          <label class="choice"><input type="radio" name="text" value="default"><span class="text-sample" style="font-size:1rem" aria-hidden="true">Aa</span><span class="choice-label">Default</span></label>
+          <label class="choice"><input type="radio" name="text" value="large"><span class="text-sample" style="font-size:1.2rem" aria-hidden="true">Aa</span><span class="choice-label">Large</span></label>
+          <label class="choice"><input type="radio" name="text" value="larger"><span class="text-sample" style="font-size:1.4rem" aria-hidden="true">Aa</span><span class="choice-label">Larger</span></label>
+        </div>
+        <p class="muted small" style="margin-top:12px">Changes the size of text across the app.</p>
+      </section>
+
+      <section class="card card-pad" id="notify-section" aria-labelledby="notify-title" hidden>
+        <h2 id="notify-title">Notifications</h2>
+        <button class="setting-switch" id="push-switch" type="button" role="switch" aria-checked="false" aria-describedby="push-hint">
+          <span><strong>Ticket updates</strong><small>Get a notification on this device when the AI answers or an IT technician replies.</small></span>
+          <span class="switch" aria-hidden="true"></span>
+        </button>
+        <p class="muted small" id="push-hint"></p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
