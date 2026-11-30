@@ -3,7 +3,7 @@ import {
   $, CATEGORY, PRIORITY, STATUS, api, appendMessages, attachControls, busy, categoryChip, ctrlEnterToSend, displayName, fullTime, guard,
   deleteMessage, followBottom, h, icon, imageTimerNotice, imagesGone, initShell, lastUpdate, liveTicket, mergeMessages,
   replaceMessages, syncMessages, priorityBadge, rememberSentImage, renderThread, renderTyping, setupDrawer, setupHeader,
-  choose, notify, pager, poller, shortId, stagger, statusBadge, timeAgo, toast, typingBubble, typingNotifier, watchConnection,
+  choose, notify, pager, poller, settle, shortId, stagger, statusBadge, timeAgo, toast, typingBubble, typingNotifier, watchConnection,
 } from "./app.js";
 
 const drawer = $("#drawer");
@@ -162,7 +162,8 @@ async function openTicket(id) {
     const data = await api(`/api/tickets/${encodeURIComponent(id)}`);
     if (opening !== id || (cached && !drawer.open)) return; // closed while loading
     upsert(data.ticket);
-    showTicket(data.ticket);
+    if (!cached || cached.updated_at !== data.ticket.updated_at) showTicket(data.ticket);
+    else current = data.ticket;
     startChat(data.ticket, data.messages);
   } catch (err) {
     toast(err.message, "error");
@@ -273,6 +274,7 @@ function showTicket(t) {
     h("details", { class: "small muted" }, h("summary", {}, "Original description"), h("p", { style: "white-space:pre-wrap;margin-top:8px" }, t.body)));
   const keepScroll = drawer.open && prev?.id === t.id ? body.scrollTop : 0;
   body.replaceChildren(...parts.filter(Boolean));
+  if (!drawer.open) settle(body);
   if (chat && chat.id === t.id) {
     renderThread($("#thread"), chat.messages, ctxFor(t));
     renderTyping($("#typing"), chat.typing || [], null);
@@ -363,10 +365,14 @@ function editChip(badge, label, field, pairs, value, parse = v => v) {
     ...pairs.map(([v, text]) => h("option", { value: v, selected: v === String(value ?? "") }, text)));
   sel.addEventListener("change", () => {
     pending[field] = parse(sel.value);
-    renderHeader(current);
-    $("#drawer-save")?.focus();
+    setTimeout(() => { // after the dropdown's 160ms exit
+      if (!current) return;
+      renderHeader(current);
+      $("#drawer-save")?.focus();
+    }, 160);
   });
   badge.classList.add("badge-edit");
+  badge.dataset.field = field;
   if (field in pending) badge.classList.add("unsaved");
   badge.append(icon("chevron", "icon icon-sm"), sel);
 }
@@ -391,7 +397,12 @@ function renderPending(t) {
   save.addEventListener("click", async () => {
     const changes = pending;
     pending = {};
-    if (!(await patch(save, t.id, changes, "Ticket updated."))) { pending = { ...changes, ...pending }; renderHeader(current); }
+    if (await patch(save, t.id, changes, "Ticket updated.")) { // pulse the saved badges
+      for (const f of Object.keys(changes)) $(`#drawer-badges [data-field="${f}"]`)?.classList.add("saved");
+    } else {
+      pending = { ...changes, ...pending };
+      renderHeader(current);
+    }
   });
   $("#drawer-actions").replaceChildren(h("span", { class: "unsaved-note", role: "status" }, `${n} unsaved change${n > 1 ? "s" : ""}`), discard, save);
 }

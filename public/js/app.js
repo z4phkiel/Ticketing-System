@@ -49,6 +49,22 @@ export function stagger(container) {
   [...container.children].forEach((el, i) => el.style.setProperty("--i", Math.min(i, 10)));
 }
 
+/** A panel's details fade up one after another as it opens. Only on open, never on later re-renders. */
+export function settle(container) {
+  stagger(container);
+  container.classList.add("settle");
+  setTimeout(() => container.classList.remove("settle"), 900);
+}
+
+const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Switch knobs stretch 12% while they slide (the slide itself is a CSS transition). */
+function stretchKnob(item) {
+  if (reduceMotion()) return;
+  item.querySelector(".switch")?.animate([{ scale: "1 1" }, { scale: "1.12 1", offset: 0.4 }, { scale: "1 1" }],
+    { duration: 600, easing: "ease-in-out", pseudoElement: "::after" });
+}
+
 // ---------- Labels and formatting ----------
 
 export const STATUS = { pending_ai: "AI reviewing", ai_resolved: "Answered by AI", open: "Open", in_progress: "In progress", closed: "Closed" };
@@ -82,7 +98,7 @@ export function toast(message, type = "info", ms = 4200) {
   box.append(el);
   setTimeout(() => {
     el.classList.add("leaving");
-    setTimeout(() => el.remove(), 300); // after the --fast exit transition
+    setTimeout(() => el.remove(), 340); // after the --base-out exit transition
   }, ms);
 }
 
@@ -228,9 +244,19 @@ async function loadAvatars(messages, root) {
 }
 
 /** Switches light/dark (saved on this device, shared by the account menu and the login page). */
-export function switchTheme(dark) {
+export function switchTheme(dark, from) {
   const apply = () => window.setTheme?.(dark);
-  document.startViewTransition ? document.startViewTransition(apply) : apply(); // cross-fade the whole page
+  if (!document.startViewTransition) return apply();
+  if (!from || reduceMotion()) return document.startViewTransition(apply); // cross-fade the whole page
+  // the new theme is revealed by a circle growing from the toggle that was pressed
+  const root = document.documentElement, r = from.getBoundingClientRect();
+  const x = r.left + r.width / 2, y = r.top + r.height / 2;
+  const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+  root.classList.add("theme-reveal");
+  const t = document.startViewTransition(apply);
+  t.ready.then(() => root.animate({ clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
+    { duration: 550, easing: "cubic-bezier(0.65, 0, 0.35, 1)", pseudoElement: "::view-transition-new(root)" })).catch(() => {});
+  t.finished.finally(() => root.classList.remove("theme-reveal"));
 }
 
 /** Header account button (avatar + username). Call again after the profile changes. */
@@ -265,7 +291,8 @@ function setupUserMenu(me) {
     theme.addEventListener("click", () => {
       const dark = theme.getAttribute("aria-checked") !== "true";
       theme.setAttribute("aria-checked", String(dark));
-      switchTheme(dark);
+      stretchKnob(theme);
+      switchTheme(dark, theme.querySelector(".switch"));
     });
     let notes = null;
     if (pushOffered) {
@@ -283,6 +310,7 @@ function setupUserMenu(me) {
         try {
           await (on ? push.enablePush() : push.disablePush());
           notes.setAttribute("aria-checked", String(on));
+          stretchKnob(notes);
           toast(on ? "Notifications are on. A test notification is on its way." : "Notifications are off for this device.", "success");
         } catch (err) {
           toast(err.message || "Couldn't change notifications.", "error");
@@ -838,7 +866,7 @@ export function notify({ title, body, meta, iconName = "inbox", onClick }) {
   const dismiss = () => {
     clearTimeout(timer);
     card.classList.add("leaving");
-    setTimeout(() => card.remove(), 300);
+    setTimeout(() => card.remove(), 340); // after the --base-out exit transition
   };
   const arm = () => { clearTimeout(timer); timer = setTimeout(dismiss, 10000); };
   card.querySelector(".notify-main").addEventListener("click", () => { dismiss(); onClick?.(); });

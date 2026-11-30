@@ -104,7 +104,7 @@ const themeBtn = $("#theme-toggle");
 const showTheme = () => themeBtn.setAttribute("aria-pressed", String(document.documentElement.dataset.theme === "dark"));
 showTheme();
 document.addEventListener("themechange", showTheme);
-themeBtn.addEventListener("click", () => switchTheme(document.documentElement.dataset.theme !== "dark"));
+themeBtn.addEventListener("click", () => switchTheme(document.documentElement.dataset.theme !== "dark", themeBtn));
 watchConnection();
 
 // Already signed in: skip the form.

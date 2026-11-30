@@ -2,7 +2,7 @@
 import {
   $, api, appendMessages, attachControls, busy, categoryChip, counter, displayName, ctrlEnterToSend, emptyState, fullTime, pager, guard, h,
   deleteMessage, followBottom, icon, imageTimerNotice, imagesGone, initShell, lastUpdate, liveTicket, mergeMessages,
-  replaceMessages, syncMessages, rememberSentImage, renderThread, renderTyping, setupDrawer, setupHeader, shortId, stagger,
+  replaceMessages, syncMessages, rememberSentImage, renderThread, renderTyping, setupDrawer, setupHeader, settle, shortId, stagger,
   poller, statusBadge, timeAgo, toast, typingBubble, typingNotifier, watchConnection,
 } from "./app.js";
 
@@ -169,7 +169,7 @@ async function openTicket(id) {
   const cached = tickets.find(t => t.id === id);
   if (cached) applyTicket(cached);
   $("#thread").replaceChildren(h("div", { class: "skeleton line" }), h("div", { class: "skeleton line" }));
-  if (!drawer.open) drawer.showModal();
+  if (!drawer.open) { settle(drawer.querySelector(".drawer-body")); drawer.showModal(); }
   try {
     const data = await api(`/api/tickets/${encodeURIComponent(id)}`);
     if (opening === id && drawer.open) showConversation(data.ticket, data.messages);
@@ -187,7 +187,7 @@ function showConversation(ticket, messages) {
   const list = [];
   mergeMessages(list, messages);
   renderThread($("#thread"), list, ctx());
-  if (!drawer.open) drawer.showModal();
+  if (!drawer.open) { settle(drawer.querySelector(".drawer-body")); drawer.showModal(); }
   requestAnimationFrame(() => { scroller().scrollTop = scroller().scrollHeight; });
   const live = liveTicket(ticket.id, () => lastUpdate(list), data => {
     applyTicket(data.ticket);
