@@ -16,7 +16,7 @@
     ],
     "headers": [
       {
-        "regex": "^/(tickets|admin|profile|offline)?$",
+        "regex": "^/(tickets|admin|profile|settings|offline)?$",
         "headers": [
           {
             "key": "Cache-Control",

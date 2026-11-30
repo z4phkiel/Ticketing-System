@@ -87,7 +87,7 @@ These hold keys, so they are git-ignored on purpose.
 
 - [ ] Submit a ticket as a user: the AI sorts it (or it goes to staff if Gemini is busy).
 - [ ] As IT staff, the ticket appears in the queue and you can reply.
-- [ ] Notifications: as a user, account menu > **Notifications** (on iPhone, add the app to the Home
+- [ ] Notifications: as a user, account menu > **Settings**, turn on **Ticket updates** (on iPhone, add the app to the Home
       Screen first). A test notification arrives.
 - [ ] Install the app from the browser and check the offline page with the network off.
 
