@@ -359,10 +359,13 @@ export function initShell() {
 // ---------- Shared ticket UI ----------
 
 /** Close a <dialog> drawer from its close buttons or a backdrop click. */
-export function setupDrawer(dialog) {
+/** Closes on the backdrop or [data-close]. Optional canClose (async) can keep it open, e.g. to keep unsaved changes. */
+export function setupDrawer(dialog, canClose) {
+  const tryClose = async () => { if (!canClose || await canClose()) dialog.close(); };
   dialog.addEventListener("click", e => {
-    if (e.target === dialog || e.target.closest("[data-close]")) dialog.close();
+    if (e.target === dialog || e.target.closest("[data-close]")) tryClose();
   });
+  if (canClose) dialog.addEventListener("cancel", e => { e.preventDefault(); tryClose(); }); // Escape
 }
 
 /**

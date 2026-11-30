@@ -380,11 +380,18 @@ def reply_ticket(repo, user, tid, body, image=None):
         fields["status"] = "open"  # a follow-up question needs a human
     elif not is_owner and t["status"] in ("open", "pending_ai"):
         fields["status"] = "in_progress"
+    claimed = not is_owner and not t.get("assigned_to")  # the first staff member to reply owns the ticket
+    if claimed:
+        fields["assigned_to"] = user["uid"]
     msg = message("user" if is_owner else "admin", user["uid"], body, display_name(user))
     if attachment:
         msg["attachment"] = attachment
     repo.add_message(tid, msg)
     repo.update_ticket(tid, fields)
+    if claimed:
+        after = {k: fields[k] for k in ("assigned_to", "status") if k in fields}
+        audit(repo, "ticket_update", user, ticket_id=tid, ticket_subject=t["subject"],
+              before={k: t.get(k) for k in after}, after=after, reason="first_reply")
     return repo.get_ticket(tid)
 
 

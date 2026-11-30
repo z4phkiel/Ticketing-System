@@ -14,6 +14,7 @@ let me = null;
 let all = [];
 let users = [];
 let current = null;
+let pending = {}; // unsaved badge picks for the open ticket, e.g. { status: "closed" }
 
 const userName = uid => { const u = users.find(x => x.uid === uid); return u ? displayName(u) : "Unknown"; };
 const ownerName = t => t.user_name || (users.some(u => u.uid === t.user_id) ? userName(t.user_id) : "User");
@@ -151,6 +152,7 @@ function stopChat() {
 }
 
 async function openTicket(id) {
+  if (drawer.open && current?.id !== id && !(await discardPending())) return;
   stopChat();
   opening = id;
   current = null;
@@ -224,15 +226,17 @@ function analysisCard(t) {
 function renderHeader(t, prev) {
   $("#drawer-id").textContent = `${shortId(t.id)} · ${ownerName(t)} · ${fullTime(t.created_at)}`;
   $("#drawer-title").textContent = t.subject;
-  const status = statusBadge(t.status);
+  if (t.archived_at) pending = {}; // archived tickets are read-only
+  for (const [k, v] of Object.entries(pending)) if (v === (t[k] ?? null)) delete pending[k]; // saved already (or picked back)
+  const shown = { ...t, ...pending }; // unsaved picks show in the badges until Save or Discard
+  const status = statusBadge(shown.status);
   if (prev && prev.id === t.id && prev.status !== t.status) status.classList.add("pop");
-  const chips = [priorityBadge(t.priority), status, categoryChip(t.category),
-    (t.assigned_to || !t.archived_at) && h("span", { class: "badge chip" }, t.assigned_to ? `Assigned: ${userName(t.assigned_to)}` : "Unassigned")].filter(Boolean);
-  if (!t.archived_at) editChips(t, chips); // archived tickets are read-only
+  const chips = [priorityBadge(shown.priority), status, categoryChip(shown.category),
+    (shown.assigned_to || !t.archived_at) && h("span", { class: "badge chip" }, shown.assigned_to ? `Assigned: ${userName(shown.assigned_to)}` : "Unassigned")].filter(Boolean);
+  if (!t.archived_at) editChips(t, shown, chips);
   $("#drawer-badges").replaceChildren(...chips);
-  $("#drawer-actions").replaceChildren(...quickActions(t));
+  renderPending(t);
   $("#drawer-more").hidden = !!t.archived_at;
-  $("#send-close")?.toggleAttribute("hidden", t.status === "closed");
 }
 
 /** Builds the whole panel. The conversation is kept in `chat` and redrawn into the new thread element. */
@@ -285,10 +289,7 @@ function renderComposer(t) {
   }
   const input = h("textarea", { class: "input", maxlength: "5000", "aria-label": "Message to user", placeholder: "Message the user… (Ctrl+Enter to send)" });
   const send = h("button", { class: "btn", type: "submit", "data-needs-online": true }, icon("send"), "Send");
-  const sendClose = h("button", { class: "btn btn-secondary", type: "button", id: "send-close", "data-needs-online": true, hidden: t.status === "closed" },
-    icon("check"), "Send & close");
-  const actions = [sendClose, send];
-  let closeAfter = false;
+  const actions = [send];
   const draft = t.ai?.suggested_response;
   if (draft && t.status !== "ai_resolved") {
     const use = h("button", { class: "btn btn-ai", type: "button" }, icon("sparkle"), "Use AI draft");
@@ -298,18 +299,8 @@ function renderComposer(t) {
   const form = h("form", { class: "composer" });
   const attach = attachControls(input, form);
   form.append(attach.preview, input, h("div", { class: "actions" }, attach.button, attach.input, ...actions));
-  sendClose.addEventListener("click", async () => {
-    if ((!input.value.trim() && !attach.get()) || send.disabled) return input.focus();
-    const ok = await choose({ title: "Send and close this ticket?", text: "Your reply is sent, then the ticket is closed.",
-      buttons: [{ label: "Send and close", value: "yes", icon: "send" }, { label: "Cancel", value: "", cls: "btn-ghost" }] });
-    if (!ok) return input.focus();
-    closeAfter = true;
-    form.requestSubmit(send);
-  });
   form.addEventListener("submit", async e => {
     e.preventDefault();
-    const close = closeAfter;
-    closeAfter = false;
     const img = attach.get();
     if ((!input.value.trim() && !img) || send.disabled) return input.focus();
     const body = { body: input.value.trim() };
@@ -319,12 +310,16 @@ function renderComposer(t) {
       const data = await api(`/api/tickets/${t.id}/reply`, { method: "POST", body, wakeHintAfter: img ? 20000 : 6000 });
       input.value = "";
       if (img) { rememberSentImage(data.messages, me.uid, img.url); attach.clear(); }
+      const before = current;
       applyLive(data.ticket);
       if (chat) {
         appendMessages($("#thread"), scroller(), mergeMessages(chat.messages, data.messages), ctxFor(data.ticket), true);
         chat.live.kick();
       }
-      if (close && data.ticket.status !== "closed") await patch(null, t.id, { status: "closed" }, "Reply sent and ticket closed.");
+      if (before && !before.assigned_to && data.ticket.assigned_to === me.uid) { // the server assigns the first staff reply
+        const moved = before.status !== data.ticket.status ? ` and moved to ${STATUS[data.ticket.status]}` : "";
+        toast(`You replied first, so the ticket is assigned to you${moved}.`, "info");
+      }
     } catch (err) {
       toast(err.message, "error");
     } finally {
@@ -346,13 +341,15 @@ async function patch(btn, id, changes, success) {
     upsert(data.ticket);
     showTicket(data.ticket);
     toast(success, "success");
+    return true;
   } catch (err) {
     if (btn) busy(btn, false);
     toast(err.message, "error");
+    return false;
   }
 }
 
-// ---------- Ticket actions: header badges, quick actions, More menu. Every change is confirmed first. ----------
+// ---------- Ticket actions: header badges (Save / Discard) and the More menu ----------
 
 /** Asks before saving, so a stray click or tap never changes a ticket. */
 async function confirmPatch(btn, t, { title, text, label, changes, success }) {
@@ -360,59 +357,54 @@ async function confirmPatch(btn, t, { title, text, label, changes, success }) {
   if (ok) await patch(btn, t.id, changes, success);
 }
 
-/** Turns a header badge into a dropdown. The badge keeps showing the saved value until the change is confirmed. */
-function editChip(badge, label, pairs, value, onPick) {
+/** Turns a header badge into a dropdown. A pick is held as an unsaved change until Save or Discard. */
+function editChip(badge, label, field, pairs, value, parse = v => v) {
   const sel = h("select", { "aria-label": label, "data-needs-online": true },
-    ...pairs.map(([v, text]) => h("option", { value: v, selected: v === String(value) }, text)));
+    ...pairs.map(([v, text]) => h("option", { value: v, selected: v === String(value ?? "") }, text)));
   sel.addEventListener("change", () => {
-    const v = sel.value;
-    sel.value = String(value);
-    sel.blur();
-    onPick(v, pairs.find(p => p[0] === v)[1]);
+    pending[field] = parse(sel.value);
+    renderHeader(current);
+    $("#drawer-save")?.focus();
   });
   badge.classList.add("badge-edit");
+  if (field in pending) badge.classList.add("unsaved");
   badge.append(icon("chevron", "icon icon-sm"), sel);
 }
 
-function editChips(t, [prio, status, category, assignee]) {
-  const priorities = [5, 4, 3, 2, 1].map(p => [String(p), `P${p} ${PRIORITY[p]}`]);
+function editChips(t, shown, [prio, status, category, assignee]) {
   const statuses = Object.entries(STATUS).filter(([k]) => k !== "pending_ai" || t.status === "pending_ai");
   const admins = [["", "Unassigned"], ...users.filter(u => u.role === "admin").map(u => [u.uid, displayName(u)])];
   if (t.assigned_to && !admins.some(([uid]) => uid === t.assigned_to)) admins.push([t.assigned_to, userName(t.assigned_to)]);
-  const ask = (field, name, from, value, to) => confirmPatch(null, t, {
-    title: `Change ${name} to ${to}?`, text: `It's ${from} now.`, label: `Change ${name}`,
-    changes: { [field]: value }, success: `${name[0].toUpperCase()}${name.slice(1)} changed to ${to}.` });
-  editChip(prio, "Priority", priorities, t.priority, (v, to) => ask("priority", "priority", `P${t.priority} ${PRIORITY[t.priority]}`, Number(v), to));
-  editChip(status, "Status", statuses, t.status, (v, to) => ask("status", "status", STATUS[t.status], v, to));
-  editChip(category, "Category", Object.entries(CATEGORY), t.category, (v, to) => ask("category", "category", CATEGORY[t.category] || t.category, v, to));
-  editChip(assignee, "Assignee", admins, t.assigned_to || "", (v, to) => confirmPatch(null, t, {
-    title: v ? `Assign to ${to}?` : "Unassign this ticket?",
-    text: t.assigned_to ? `It's assigned to ${userName(t.assigned_to)} now.` : "It's unassigned now.",
-    label: v ? "Assign" : "Unassign", changes: { assigned_to: v || null }, success: v ? `Assigned to ${to}.` : "Ticket unassigned." }));
+  editChip(prio, "Priority", "priority", [5, 4, 3, 2, 1].map(p => [String(p), `P${p} ${PRIORITY[p]}`]), shown.priority, Number);
+  editChip(status, "Status", "status", statuses, shown.status);
+  editChip(category, "Category", "category", Object.entries(CATEGORY), shown.category);
+  editChip(assignee, "Assignee", "assigned_to", admins, shown.assigned_to, v => v || null);
 }
 
-/** One-click next steps for the ticket's status (each still confirmed). */
-function quickActions(t) {
-  if (t.archived_at || t.status === "pending_ai") return [];
-  const action = (iconName, label, opts) => {
-    const b = h("button", { class: "btn btn-secondary", type: "button", "data-needs-online": true }, icon(iconName), label);
-    b.addEventListener("click", () => confirmPatch(b, t, opts));
-    return b;
-  };
-  const from = `It's ${STATUS[t.status]} now`;
-  return [
-    t.status === "open" && action("zap", "Start working", {
-      title: "Start working on this ticket?", text: `${from}. It moves to In progress${t.assigned_to ? "" : " and is assigned to you"}.`,
-      label: "Start working", changes: t.assigned_to ? { status: "in_progress" } : { status: "in_progress", assigned_to: me.uid },
-      success: "Ticket is in progress." }),
-    t.status === "in_progress" && t.assigned_to !== me.uid && action("user", "Assign to me", {
-      title: "Assign this ticket to you?", text: t.assigned_to ? `It's assigned to ${userName(t.assigned_to)} now.` : "It's unassigned now.",
-      label: "Assign to me", changes: { assigned_to: me.uid }, success: "Assigned to you." }),
-    ["ai_resolved", "closed"].includes(t.status) && action("refresh", "Reopen", {
-      title: "Reopen this ticket?", text: `${from}. It moves back to Open.`, label: "Reopen", changes: { status: "open" }, success: "Ticket reopened." }),
-    t.status !== "closed" && action("check", "Close ticket", {
-      title: "Close this ticket?", text: `${from}. The user can still see it.`, label: "Close ticket", changes: { status: "closed" }, success: "Ticket closed." }),
-  ].filter(Boolean);
+/** The Save (check) and Discard buttons, shown only while badge changes are unsaved. */
+function renderPending(t) {
+  const n = Object.keys(pending).length;
+  if (!n) return $("#drawer-actions").replaceChildren();
+  const discard = h("button", { class: "btn btn-secondary", type: "button" }, icon("x"), "Discard");
+  const save = h("button", { class: "btn", type: "button", id: "drawer-save", "data-needs-online": true }, icon("check"), "Save");
+  discard.addEventListener("click", () => { pending = {}; renderHeader(current); });
+  save.addEventListener("click", async () => {
+    const changes = pending;
+    pending = {};
+    if (!(await patch(save, t.id, changes, "Ticket updated."))) { pending = { ...changes, ...pending }; renderHeader(current); }
+  });
+  $("#drawer-actions").replaceChildren(h("span", { class: "unsaved-note", role: "status" }, `${n} unsaved change${n > 1 ? "s" : ""}`), discard, save);
+}
+
+/** Before unsaved badge changes are thrown away (closing the panel, opening another ticket). True = go ahead. */
+async function discardPending() {
+  if (!Object.keys(pending).length) return true;
+  const ok = await choose({
+    title: "Discard unsaved changes?", text: "The changes you picked at the top of this ticket haven't been saved.",
+    buttons: [{ label: "Discard changes", value: "yes", cls: "btn-danger" }, { label: "Keep editing", value: "", cls: "btn-ghost" }],
+  });
+  if (ok) pending = {};
+  return !!ok;
 }
 
 /** The More button: queue, duplicate link, archive. */
@@ -536,6 +528,7 @@ function describe(e) {
       const keys = Object.keys(e.after || {}).filter(k => FIELD[k]);
       const details = keys.map(k => `${FIELD[k]}: ${fieldValue(k, e.before?.[k])} → ${fieldValue(k, e.after[k])}`);
       const closed = e.after?.status === "closed";
+      if (e.reason === "first_reply") return { text: "was assigned a ticket by replying first", details };
       return { text: closed ? "closed a ticket" : "updated a ticket", details };
     }
     case "reopen": return { text: "reopened a ticket", details: ["The AI answer didn't solve the problem"] };
@@ -732,9 +725,12 @@ function route() {
 me = await guard("admin");
 setupHeader(me);
 initShell();
-setupDrawer(drawer);
+setupDrawer(drawer, discardPending);
 followBottom(scroller());
-drawer.addEventListener("close", () => { stopChat(); opening = null; });
+drawer.addEventListener("close", () => { stopChat(); opening = null; pending = {}; });
+window.addEventListener("beforeunload", e => { // reload / leave with unsaved badge changes: the browser asks first
+  if (Object.keys(pending).length) { e.preventDefault(); e.returnValue = ""; }
+});
 $("#drawer-more").addEventListener("click", () => { if (current && !current.archived_at) moreActions(current); });
 Object.values(filters).forEach(el => el.addEventListener("input", () => { queuePages.reset(); renderQueue(false); }));
 window.addEventListener("hashchange", route);

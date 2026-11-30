@@ -177,6 +177,20 @@ def test_admin_reply_moves_to_in_progress(env):
     assert res.json["messages"][-1]["author_type"] == "admin"
 
 
+def test_first_staff_reply_assigns_ticket(env):
+    env["fake"].reply = ai_reply(can_auto_resolve=False)
+    tid = submit(env).json["ticket"]["id"]
+    env["call"]("post", f"/api/tickets/{tid}/reply", "u1", {"body": "Any update?"})
+    assert env["repo"].get_ticket(tid).get("assigned_to") is None  # the owner's reply never assigns
+    t = env["call"]("post", f"/api/tickets/{tid}/reply", "a1", {"body": "Looking into it."}).json["ticket"]
+    assert (t["assigned_to"], t["status"]) == ("a1", "in_progress")
+    entry = env["repo"].audit[-1]
+    assert entry["reason"] == "first_reply" and entry["after"] == {"assigned_to": "a1", "status": "in_progress"}
+    env["repo"].create_user("u2", {"email": "u2@test.com", "role": "admin", "created_at": "x"})
+    env["call"]("post", f"/api/tickets/{tid}/reply", "u2", {"body": "I can help too."})
+    assert env["repo"].get_ticket(tid)["assigned_to"] == "a1"  # a later reply never takes it over
+
+
 # AI output validation
 
 def test_parse_code_fenced_json():
