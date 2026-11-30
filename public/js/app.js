@@ -393,7 +393,11 @@ export function setupDrawer(dialog, canClose) {
   dialog.addEventListener("click", e => {
     if (e.target === dialog || e.target.closest("[data-close]")) tryClose();
   });
-  if (canClose) dialog.addEventListener("cancel", e => { e.preventDefault(); tryClose(); }); // Escape
+  if (canClose) dialog.addEventListener("cancel", e => { // Escape. A cancelled file picker also fires a bubbling "cancel": ignore it
+    if (e.target !== dialog) return;
+    e.preventDefault();
+    tryClose();
+  });
 }
 
 /**

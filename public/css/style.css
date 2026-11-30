@@ -335,7 +335,7 @@ textarea.input { min-height: 140px; resize: vertical; line-height: 1.5; }
 @media (max-width: 767px) { .drawer-actions .btn { flex: 1 1 0; padding: 0 12px; } .unsaved-note { flex-basis: 100%; } } /* phones: note, then Discard + Save side by side */
 .drawer-actions:empty { display: none; }
 /* Header badges that are dropdowns: the native select sits invisibly on top (phones get their own picker) */
-.badge-edit { position: relative; gap: 4px; cursor: pointer; transition: box-shadow var(--fast) var(--ease-out), transform var(--press) var(--ease-out); }
+.badge-edit { position: relative; gap: 4px; cursor: pointer; transition: box-shadow var(--fast) var(--ease-out); } /* no press scale: the dropdown is anchored to it */
 .badge-edit:hover { box-shadow: 0 0 0 1px currentColor; }
 .badge-edit:has(select:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
 .badge-edit .icon { width: 12px; height: 12px; margin-right: -3px; }
@@ -361,7 +361,6 @@ textarea.input { min-height: 140px; resize: vertical; line-height: 1.5; }
   .badge-edit option:checked { font-weight: 700; }
   .badge-edit option::checkmark { order: 1; margin-left: auto; color: var(--link); }
 }
-.badge-edit:active { transform: scale(0.97); }
 .badge-edit.unsaved { outline: 2px dashed currentColor; outline-offset: 2px; } /* picked but not saved yet */
 .unsaved-note { margin-right: auto; font-size: 0.85rem; color: var(--muted); }
 .drawer-body { flex: 1; overflow-y: auto; padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 16px; overscroll-behavior: contain; }
