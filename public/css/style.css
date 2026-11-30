@@ -816,6 +816,21 @@ details.section[open] > summary::after { transform: rotate(-135deg); }
 
 .profile-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 .profile-grid h2 { margin-bottom: 14px; }
+/* Profile photo cropper (js/crop.js) */
+.crop { display: grid; gap: 8px; justify-items: center; margin-bottom: 6px; }
+.crop-stage {
+  position: relative; width: min(100%, 320px); aspect-ratio: 1; overflow: hidden; border-radius: var(--radius);
+  background: #fff; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.crop-stage.dragging { cursor: grabbing; }
+.crop-stage:focus-visible { outline: none; box-shadow: var(--ring); }
+.crop-stage canvas { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; will-change: transform; pointer-events: none; }
+.crop-stage.settling canvas { transition: transform 260ms var(--ease-out); } /* eases back inside the frame after a drag */
+.crop-ring { position: absolute; inset: 14px; border-radius: 50%; border: 2px solid rgb(255 255 255 / 0.9); box-shadow: 0 0 0 999px rgb(15 23 42 / 0.55); pointer-events: none; }
+.crop-zoom { display: flex; align-items: center; gap: 4px; width: min(100%, 320px); }
+.crop-zoom input { flex: 1; min-width: 0; accent-color: var(--primary); }
+.crop-step { font-size: 1.35rem; font-weight: 600; line-height: 1; }
+.crop-tools { display: flex; align-items: center; justify-content: center; gap: 20px; }
 .avatar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; margin-bottom: 12px; }
 .avatar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .form-actions { display: flex; justify-content: flex-end; }

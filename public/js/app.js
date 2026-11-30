@@ -38,7 +38,7 @@ export function icon(name, cls = "icon") {
   svg.setAttribute("class", cls);
   svg.setAttribute("aria-hidden", "true");
   const use = document.createElementNS(ns, "use");
-  use.setAttribute("href", `/icons/sprite.svg?v=9#${name}`);
+  use.setAttribute("href", `/icons/sprite.svg?v=10#${name}`);
   svg.append(use);
   return svg;
 }

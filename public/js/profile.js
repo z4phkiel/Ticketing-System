@@ -5,6 +5,7 @@ import {
 import {
   $, api, auth, avatarEl, busy, guard, homeFor, initShell, renderUserChip, setupHeader, toast, watchConnection,
 } from "./app.js";
+import { cropPhoto } from "./crop.js";
 
 const USERNAME = /^[A-Za-z0-9._-]{3,30}$/; // same rule as sign-up and the server
 const PW_ERRORS = {
@@ -15,26 +16,6 @@ const PW_ERRORS = {
   "auth/network-request-failed": "Can't reach the sign-in service. Check your connection.",
   "auth/requires-recent-login": "Please sign out and sign in again, then change your password.",
 };
-
-/** Center-crops the image to a square and re-encodes a small JPEG (also drops photo metadata such as GPS). */
-async function squareAvatar(file) {
-  if (!file.type.startsWith("image/")) throw new Error("Please choose an image file.");
-  if (file.size > 15e6) throw new Error("That image is over 15 MB. Please choose a smaller one.");
-  let bitmap;
-  try {
-    bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
-  } catch {
-    throw new Error("That file couldn't be read as an image.");
-  }
-  const side = Math.min(bitmap.width, bitmap.height), size = 256;
-  const canvas = Object.assign(document.createElement("canvas"), { width: size, height: size });
-  const g = canvas.getContext("2d");
-  g.fillStyle = "#fff"; // transparent PNGs get a white background in JPEG
-  g.fillRect(0, 0, size, size);
-  g.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, size, size);
-  bitmap.close();
-  return canvas.toDataURL("image/jpeg", 0.85);
-}
 
 function showProfile() {
   $("#avatar-preview").replaceWith(Object.assign(avatarEl(me, "xl"), { id: "avatar-preview" }));
@@ -65,7 +46,8 @@ $("#photo-input").addEventListener("change", async e => {
   e.target.value = "";
   if (!file) return;
   try {
-    await saveProfile({ avatar: await squareAvatar(file) }, $("#photo-btn"), "Profile picture updated.");
+    const avatar = await cropPhoto(file); // null when the cropper is cancelled
+    if (avatar) await saveProfile({ avatar }, $("#photo-btn"), "Profile picture updated.");
   } catch (err) {
     toast(err.message, "error");
   }
